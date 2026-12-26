@@ -274,9 +274,13 @@ export async function runAllIngestion(
   // traffic at once, and simultaneous ingestion exhausts the Supabase
   // session pooler (EMAXCONNSESSION, pool_size 15). Only the instance that
   // holds the advisory lock ingests; others skip this round.
-  let lockClient: Awaited<ReturnType<typeof pool.connect>> | null = null;
+  type LockClient = {
+    query: <T extends Record<string, unknown>>(text: string) => Promise<{ rows: T[] }>;
+    release: () => void;
+  };
+  let lockClient: LockClient | null = null;
   try {
-    lockClient = await pool.connect();
+    lockClient = await (pool.connect() as unknown as Promise<LockClient>);
     const lock = await lockClient.query<{ locked: boolean }>(
       "select pg_try_advisory_lock(727272) as locked");
     if (!lock.rows[0]?.locked) {
