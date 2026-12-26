@@ -17,6 +17,7 @@ import { bearerToken, ensureProfile, isAdmin, verifyToken, type AuthUser } from 
 import { allProviders } from "./providers.js";
 import { PgIngestionRepository, ingestionStatus, runAllIngestion } from "./ingestion.js";
 import { signUpload } from "./cloudinary.js";
+import { getDailySignals } from "./signals.js";
 
 export const cache = new TtlCache(config.CACHE_TTL_SECONDS * 1000);
 export const repository = new PgIngestionRepository();
@@ -340,6 +341,59 @@ export async function buildApp() {
     };
   });
 
+  // Daily educational bias from ECB reference rates + Fed H.10 (see
+  // signals.ts for licences/methodology). Empty data stays empty.
+  app.get("/api/v1/signals", async () => {
+    const { signals, strength, errors, at } = await getDailySignals(config.INGESTION_USER_AGENT);
+    return {
+      data: signals,
+      currencyStrength: strength,
+      generatedAt: new Date(at).toISOString(),
+      errors,
+      disclaimer: "Educational rule-based bias from daily reference rates, not financial advice. "
+        + "Reference rates are not live tradable prices. No profit is promised or implied."
+    };
+  });
+
+  // Central-bank policy-rate board from stored official observations.
+  app.get("/api/v1/central-bank-rates", async () => {
+    const slugs = ["us-federal-funds-rate", "eu-deposit-facility-rate", "gb-bank-rate",
+      "jp-policy-rate", "au-cash-rate", "nz-ocr", "ca-policy-rate", "ch-policy-rate"];
+    const rows = await query<{
+      slug: string; name: string; currency_code: string; source_name: string;
+      value: string | null; period: string | null; previous_value: string | null;
+    }>(
+      `select i.slug, i.name, i.currency_code, i.source_name,
+              latest.value::text as value, latest.period,
+              prev.value::text as previous_value
+       from public.indicators i
+       left join lateral (
+         select value, period from public.indicator_observations
+         where indicator_id = i.id order by period_start desc limit 1
+       ) latest on true
+       left join lateral (
+         select value from public.indicator_observations
+         where indicator_id = i.id order by period_start desc offset 1 limit 1
+       ) prev on true
+       where i.slug = any($1)`, [slugs]
+    ).catch(() => []);
+    const bySlug = new Map(rows.map((r) => [r.slug, r]));
+    return {
+      data: slugs.map((slug) => {
+        const row = bySlug.get(slug);
+        return {
+          slug,
+          name: row?.name ?? slug,
+          currency: row?.currency_code ?? slug.slice(0, 2).toUpperCase(),
+          rate: row?.value != null ? Number(row.value) : null,
+          previousRate: row?.previous_value != null ? Number(row.previous_value) : null,
+          period: row?.period ?? null,
+          sourceName: row?.source_name ?? ""
+        };
+      })
+    };
+  });
+
   // ---------------------------------------------------------- Authenticated
   app.get("/api/v1/me", async (request, reply) => {
     const user = await currentUser(request);
@@ -575,7 +629,7 @@ export async function buildApp() {
 
   app.get("/sitemap.xml", async (_request, reply) => {
     const base = config.SITE_URL.replace(/\/$/, "");
-    const urls = ["/", "/news", "/indicators", "/about", "/privacy", "/terms", "/contact", "/disclaimer"];
+    const urls = ["/", "/news", "/indicators", "/signals", "/markets", "/learn", "/about", "/privacy", "/terms", "/contact", "/disclaimer"];
     const indicators = await query<{ slug: string }>("select slug from public.indicators").catch(() => []);
     const events = await query<{ id: string }>(
       "select id from public.events where status <> 'cancelled' order by scheduled_at desc limit 500"

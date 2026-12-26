@@ -71,7 +71,32 @@ export interface SignedUpload {
   maxBytes: number;
 }
 
+export interface SignalDTO {
+  instrument: string; label: string; bias: "BULLISH" | "BEARISH" | "NEUTRAL";
+  score: number; lastValue: number; lastDate: string;
+  change1dPct: number | null; change5dPct: number | null;
+  sma10: number | null; sma20: number | null; rsi14: number | null;
+  momentum10Pct: number | null; support20: number | null; resistance20: number | null;
+  invalidation: string; reasons: string[];
+  history: Array<{ date: string; value: number }>;
+  sourceName: string; sourceUrl: string;
+}
+
+export interface SignalsResponse {
+  data: SignalDTO[];
+  currencyStrength: Array<{ currency: string; changePct: number | null; lastDate: string | null }>;
+  generatedAt: string; errors: string[]; disclaimer: string;
+}
+
+export interface CentralBankRate {
+  slug: string; name: string; currency: string;
+  rate: number | null; previousRate: number | null;
+  period: string | null; sourceName: string;
+}
+
 export const api = {
+  signals: () => request<SignalsResponse>("/signals"),
+  centralBankRates: () => request<{ data: CentralBankRate[] }>("/central-bank-rates"),
   events: (params: URLSearchParams) => request<EventsResponse>(`/events?${params.toString()}`),
   event: (id: string) => request<{ data: EventDTO }>(`/events/${id}`),
   history: (id: string) =>

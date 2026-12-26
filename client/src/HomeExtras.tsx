@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 import {
   Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis
 } from "recharts";
@@ -286,6 +287,44 @@ export function IndicatorCharts() {
           <IndicatorChart key={chart.slug} slug={chart.slug} color={chart.color} kind={chart.kind} />
         ))}
       </div>
+    </section>
+  );
+}
+
+/** Daily educational bias strip (ECB reference rates + Fed H.10). */
+export function SignalsTeaser() {
+  const query = useQuery({ queryKey: ["signals"], queryFn: api.signals, staleTime: 30 * 60_000 });
+  const top = (query.data?.data ?? []).slice(0, 5);
+  return (
+    <section aria-label="Daily signals" className="mt-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-lg font-bold">Daily signals — educational bias</h2>
+        <Link className="text-sm font-medium text-teal-700 underline dark:text-teal-300" to="/signals">
+          Full signals &amp; methodology
+        </Link>
+      </div>
+      <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+        Rule-based trend/momentum/RSI bias from official daily reference rates. Not financial advice.
+      </p>
+      {top.length === 0 ? (
+        <p className="mt-3 text-sm text-slate-500 dark:text-slate-400">
+          {query.isLoading ? "Loading…" : "Signals unavailable right now — values are never invented."}
+        </p>
+      ) : (
+        <ul className="mt-3 flex flex-wrap gap-2">
+          {top.map((signal) => (
+            <li key={signal.instrument}
+              className={`rounded-full px-3 py-1 text-sm font-semibold ${
+                signal.bias === "BULLISH"
+                  ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200"
+                  : signal.bias === "BEARISH"
+                    ? "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-200"
+                    : "bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300"}`}>
+              {signal.instrument} {signal.bias} {signal.score > 0 ? "+" : ""}{signal.score}
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
 }

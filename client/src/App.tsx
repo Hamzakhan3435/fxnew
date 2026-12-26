@@ -9,6 +9,7 @@ import {
   PrivacyPage, TermsPage, WatchlistPage
 } from "./Pages";
 import { AdminPage, AuthPage, EventPage, IndicatorPage, IndicatorsPage } from "./ExtraPages";
+import { LearnPage, MarketsPage, SignalsPage } from "./MarketPages";
 
 /** Browser notifications for watched events, only while the app is open and permission is granted. */
 function AlertWatcher() {
@@ -60,6 +61,9 @@ export default function App() {
       <Routes>
         <Route path="/" element={<CalendarPage />} />
         <Route path="/news" element={<NewsPage />} />
+        <Route path="/signals" element={<SignalsPage />} />
+        <Route path="/markets" element={<MarketsPage />} />
+        <Route path="/learn" element={<LearnPage />} />
         <Route path="/watchlist" element={<WatchlistPage />} />
         <Route path="/auth" element={<AuthPage />} />
         <Route path="/admin" element={<AdminPage />} />

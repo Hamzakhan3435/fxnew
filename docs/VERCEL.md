@@ -1,8 +1,14 @@
 # Deploy Meridian FX on Vercel (free .vercel.app domain)
 
 The same codebase runs three ways: Docker/Render (long-running server),
-local dev, and Vercel (static React client + Fastify as a serverless
-function in `api/index.js`). On Vercel the free Hobby plan gives a free
+local dev, and Vercel. On Vercel it works both as static React + Fastify
+serverless function (`api/index.js`, framework preset **Other**) and as a
+**Container** deployment from the root `Dockerfile` (framework preset
+Container — this is what the live fxnewsignal project uses). In container
+mode the server listens on `$PORT`, runs ingestion on boot + on a schedule,
+and serves `/config.js` with the public Supabase URL + publishable key from
+runtime env so login works without VITE_* build args. Server secrets are
+never exposed there. On Vercel the free Hobby plan gives a free
 `<project>.vercel.app` domain; a custom domain can be attached later.
 
 ## Limits to know (Hobby/free)

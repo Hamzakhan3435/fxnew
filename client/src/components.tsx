@@ -155,6 +155,9 @@ export function Layout({ children }: { children: ReactNode }) {
           <nav aria-label="Primary" className="ml-auto flex items-center gap-1">
             <NavLink to="/" end className={navClass}>Calendar</NavLink>
             <NavLink to="/news" className={navClass}>News</NavLink>
+            <NavLink to="/signals" className={navClass}>Signals</NavLink>
+            <NavLink to="/markets" className={navClass}>Markets</NavLink>
+            <NavLink to="/learn" className={navClass}>Learn</NavLink>
             <NavLink to="/watchlist" className={navClass}>Watchlist</NavLink>
             <NavLink to="/indicators" className={navClass}>Indicators</NavLink>
             <NavLink to="/auth" className={navClass}>Sign in</NavLink>
@@ -172,6 +175,9 @@ export function Layout({ children }: { children: ReactNode }) {
       <footer className="border-t border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
         <div className="mx-auto max-w-7xl space-y-3 px-4 py-6 text-sm text-slate-600 dark:text-slate-400">
           <nav aria-label="Footer" className="flex flex-wrap gap-x-4 gap-y-2">
+            <Link className="underline" to="/signals">Daily Signals</Link>
+            <Link className="underline" to="/markets">Market Overview</Link>
+            <Link className="underline" to="/learn">Learn</Link>
             <Link className="underline" to="/about">About</Link>
             <Link className="underline" to="/privacy">Privacy Policy</Link>
             <Link className="underline" to="/terms">Terms</Link>

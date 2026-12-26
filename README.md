@@ -31,6 +31,9 @@ values show "—", empty calendars show an empty state, and test fixtures live i
 | Bank of England IADB (series IUDBEDR) | Free, no key | Official Bank Rate (GBP), collapsed to rate-change observations | Daily series; attribution shown on every observation. No forecast, no release schedule feed. |
 | Bank of Canada Valet API (series V39079) | Free, no key, no registration | Policy interest rate / target for the overnight rate (CAD), collapsed to rate-change observations | Attribution to the Bank of Canada required by its terms; cache daily data. No forecast. |
 | Bank for International Settlements, central bank policy rates (WS_CBPOL bulk CSV) | Free, no key | BoJ policy rate (JPY), RBA cash rate target (AUD), RBNZ Official Cash Rate (NZD), SNB policy rate (CHF), collapsed to rate-change observations | BIS statistics terms permit unrestricted use provided the BIS is cited as source, no endorsement is implied, and users of a commercial product are not charged extra for the statistics; WS_CBPOL documentation also requires quoting the national source, so both are shown on every observation. Daily data are released around mid-week and can lag the national announcement by days (verified 2026-12-26: bulk file last modified 2026-12-22; latest observations JP/CH 2026-12-21, NZ 2026-12-18, AU 2026-12-17). The BIS SDMX API returned HTTP 503 that day, so the official bulk file is used instead. No forecast, no release schedule feed. |
+| ECB euro foreign exchange reference rates (90-day XML) | Free, no key | Daily reference fixings for USD/GBP/JPY/AUD/NZD/CAD/CHF/CNY etc.; cross rates + currency strength + daily signals | ESCB reuse policy: free reuse including commercial use provided the source is quoted ("Source: ECB statistics") and modifications are stated — cross rates/signals are labelled Meridian FX calculations. One fixing per TARGET working day (~16:00 CET); reference rates are for information only, not transaction prices. Cached server-side 6h. |
+| Federal Reserve Board H.10 (Nominal Broad Dollar Index, JRXWTFB_N.B) | Free, no key | USD broad index daily history for the USD-index signal | Board website content is public domain; cite the Board as source. Downloaded as the official H.10 data package; cached 6h. This is the Fed broad index (Jan 1997 = 100), not ICE DXY. FRED's CSV of the same series is deliberately not ingested (FRED terms restrict storing/caching). |
+| BTC / order-book / order-flow | — | Hidden | Researched 2026-12-26: Kraken, Binance, CoinGecko free, Coinbase and Bitstamp free terms do NOT allow commercial public display without written permission or a paid licence. The section stays hidden until a licensed feed exists (same rule as price-reaction pips). |
 | CNY (+ JPY/AUD/NZD/CHF/GBP/CAD beyond policy rates) | — | Indicator catalog + admin-entered events/forecasts/news | No verified free official calendar API is wired for these yet; the adapter interface (`EconomicDataProvider`) is ready and the admin panel covers launch. Values are never invented. The BIS China series is the 1-year Loan Prime Rate, not a PBoC policy-rate indicator in the catalog, so it is not wired or relabeled as one; CNY PMI/CPI/GDP stay admin-entered. |
 
 Ingestion: scheduled (`INGESTION_INTERVAL_MINUTES`) + manual admin refresh, retries
@@ -110,7 +113,9 @@ on the server from the verified Supabase JWT (`app_metadata.role`) or `profiles.
 `GET events/:id` · `GET events/:id/history` · `GET indicators[/:slug]` · `GET indicators/:slug/history` ·
 `GET news` · `GET/POST/DELETE watchlist` (auth) · `GET/PUT alerts` (auth) ·
 `GET me` · `POST/PUT/DELETE admin/events[/:id]` · `POST/PUT/DELETE admin/news[/:id]` ·
-`POST admin/uploads/sign` · `POST admin/refresh` (admin, rate-limited) · `GET health`.
+`POST admin/uploads/sign` · `POST admin/refresh` (admin, rate-limited) · `GET health` ·
+`GET signals` (daily educational bias + currency strength) · `GET central-bank-rates` ·
+`GET public-config` + `/config.js` (Supabase URL + publishable key only, for container login).
 
 Supabase JWTs are verified server-side (`auth.getUser`); admin role is enforced on
 every admin route. Zod validation, consistent `{error:{code,message}}` responses,
@@ -118,6 +123,18 @@ CORS, Helmet headers, global + admin rate limits. RLS is enabled on every table;
 anon/authenticated Data API access is read-only for published content and own-rows
 only for watchlist/alerts/profiles. Service role key, Cloudinary secret and provider
 keys exist only in server environment variables.
+
+## Daily signals (educational, rule-based)
+
+`/signals` shows a mechanical daily bias for the Fed H.10 broad dollar index and
+EUR/USD, GBP/USD, USD/JPY, AUD/USD, NZD/USD, USD/CAD, USD/CHF, USD/CNY from ECB
+reference fixings. Exact rule: close vs SMA10 (±25), close vs SMA20 (±25),
+SMA10 vs SMA20 (±15), 10-session momentum capped ±20, RSI(14) ±10 with extremes
+(>75/<25) faded ∓15. Score ≥ +25 BULLISH, ≤ −25 BEARISH, else NEUTRAL. Each card
+shows inputs, reasons, 20-session range, invalidation and source. Educational
+only, not financial advice, no profit promise, no entry/SL/TP is fabricated.
+`/markets` adds currency strength (5-fixings vs EUR) and the policy-rate board;
+`/learn` holds original guides + FAQ.
 
 ## Ads, SEO, revenue readiness
 

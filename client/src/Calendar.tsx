@@ -7,7 +7,7 @@ import {
 import { CURRENCIES, IMPACTS, formatValue, type EventDTO } from "@meridian/shared";
 import { api } from "./api";
 import { AdSlot, EmptyState, ErrorState, ImpactBadge, LoadingState } from "./components";
-import { Hero, IndicatorCharts, SessionCards, StatsBar } from "./HomeExtras";
+import { Hero, IndicatorCharts, SessionCards, SignalsTeaser, StatsBar } from "./HomeExtras";
 import { TIMEZONES, formatDateKey, formatDateLabel, formatDateTime, formatTime, usePageTitle } from "./utils";
 
 type Preset = "today" | "tomorrow" | "week" | "next-week" | "custom" | "all";
@@ -91,6 +91,7 @@ export function CalendarPage() {
       <Hero />
       <StatsBar />
       <SessionCards />
+      <SignalsTeaser />
       <IndicatorCharts />
     <div className="mt-10 grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
       <section aria-label="Economic calendar">
