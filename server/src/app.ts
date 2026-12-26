@@ -166,8 +166,15 @@ export async function buildApp() {
         ingestion: status,
         stale: status.some((s) => s.stale)
       };
-    } catch {
-      return fail(reply, 503, "DATABASE_UNAVAILABLE", "Database is unavailable");
+    } catch (error) {
+      // Sanitized diagnostic only (pg error code such as 28P01 = password
+      // authentication failed, ENOTFOUND = bad host). Never env values.
+      const code = (error as { code?: string }).code;
+      return reply.code(503).send({
+        error: { code: "DATABASE_UNAVAILABLE", message: "Database is unavailable" },
+        database: "unavailable",
+        ...(code ? { dbErrorCode: String(code).slice(0, 20) } : {})
+      });
     }
   });
 
@@ -697,6 +704,29 @@ export async function buildApp() {
         + `<p>Source: ${escapeHtml(row.source_name)}</p>`;
       return reply.type("text/html").send(renderShell(title, row.description, body));
     });
+
+    // Indexable shells for the content sections (meta/OG + noscript summary).
+    const sectionPages: Record<string, { title: string; description: string; body: string }> = {
+      "/signals": {
+        title: "Daily Signals — Educational Market Bias — Meridian FX",
+        description: "Transparent rule-based daily bias for the US dollar index and major forex pairs from ECB reference rates and the Federal Reserve H.10 index. Educational, not financial advice.",
+        body: "<h1>Daily Signals</h1><p>Mechanical trend, momentum and RSI bias from official daily reference rates (ECB and Federal Reserve Board H.10), with methodology, invalidation and sources. Educational only, not financial advice.</p>"
+      },
+      "/markets": {
+        title: "Market Overview — Currency Strength & Central Bank Rates — Meridian FX",
+        description: "Currency strength from ECB reference rates and the central-bank policy-rate board from official sources.",
+        body: "<h1>Market Overview</h1><p>Currency strength over the last five ECB fixings and central-bank policy rates from official sources. Missing values show as — and are never invented.</p>"
+      },
+      "/learn": {
+        title: "Learn — Forex Guides & FAQ — Meridian FX",
+        description: "Original guides: reading the economic calendar, moving averages, RSI, central bank rates, order flow and risk basics.",
+        body: "<h1>Learn</h1><p>Original plain-English forex guides and FAQ by Meridian FX. Educational only.</p>"
+      }
+    };
+    for (const [path, page] of Object.entries(sectionPages)) {
+      app.get(path, async (_request, reply) =>
+        reply.type("text/html").send(renderShell(page.title, page.description, page.body)));
+    }
 
     app.get("/*", async (request, reply) => {
       if (request.url.startsWith("/api/")) return fail(reply, 404, "NOT_FOUND", "Route not found");
