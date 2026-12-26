@@ -24,7 +24,8 @@ const schema = z.object({
   STALE_AFTER_HOURS: z.coerce.number().min(1).default(26),
   CACHE_TTL_SECONDS: z.coerce.number().int().min(0).default(60),
   PRICE_FEED_PROVIDER: optional,
-  CLIENT_DIST_PATH: z.string().default("../client/dist")
+  CLIENT_DIST_PATH: z.string().default("../client/dist"),
+  CRON_SECRET: optional
 });
 
 export type Config = z.infer<typeof schema>;

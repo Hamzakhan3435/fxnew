@@ -10,7 +10,7 @@ import { config } from "./config.js";
  */
 export const pool = new pg.Pool({
   connectionString: config.DATABASE_URL,
-  max: 10,
+  max: process.env.VERCEL ? 2 : 10,
   ssl: config.DATABASE_URL.includes("supabase.co") || config.DATABASE_URL.includes("sslmode=require")
     ? { rejectUnauthorized: false }
     : undefined

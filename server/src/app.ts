@@ -540,6 +540,17 @@ export async function buildApp() {
     return { data: results };
   });
 
+  // Vercel Cron (or any scheduler) triggers ingestion. Vercel sends
+  // Authorization: Bearer $CRON_SECRET when CRON_SECRET is set.
+  app.get("/api/v1/cron/ingest", async (request, reply) => {
+    if (!config.CRON_SECRET) return fail(reply, 503, "CRON_NOT_CONFIGURED", "CRON_SECRET is not set");
+    if (request.headers.authorization !== `Bearer ${config.CRON_SECRET}`) {
+      return fail(reply, 401, "UNAUTHORIZED", "Invalid cron secret");
+    }
+    const results = await runAllIngestion(providers, repository, cache);
+    return { data: results };
+  });
+
   // ------------------------------------------------------- SEO / static app
   const clientDist = resolve(process.cwd(), config.CLIENT_DIST_PATH);
   const indexHtmlPath = resolve(clientDist, "index.html");
