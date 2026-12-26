@@ -5,7 +5,7 @@ import {
   type ProviderObservation,
   type ProviderPayload
 } from "@meridian/shared";
-import { query, queryOne } from "./db.js";
+import { pool, query, queryOne } from "./db.js";
 import { config } from "./config.js";
 import type { EconomicDataProvider } from "./providers.js";
 import type { TtlCache } from "./cache.js";
@@ -270,6 +270,27 @@ export async function runAllIngestion(
   // Providers run in parallel: a slow or hanging source must not starve the
   // others (news previously never loaded because it was last in a
   // sequential queue behind a hanging provider).
+  // Cross-instance single-flight: many container instances can receive
+  // traffic at once, and simultaneous ingestion exhausts the Supabase
+  // session pooler (EMAXCONNSESSION, pool_size 15). Only the instance that
+  // holds the advisory lock ingests; others skip this round.
+  let lockClient: Awaited<ReturnType<typeof pool.connect>> | null = null;
+  try {
+    lockClient = await pool.connect();
+    const lock = await lockClient.query<{ locked: boolean }>(
+      "select pg_try_advisory_lock(727272) as locked");
+    if (!lock.rows[0]?.locked) {
+      lockClient.release();
+      return providers.map((provider) => ({
+        provider: provider.name, status: "SKIPPED" as const, recordsProcessed: 0,
+        message: "Another instance is already ingesting"
+      }));
+    }
+  } catch {
+    lockClient?.release();
+    lockClient = null; // lock unavailable (e.g. tests): proceed unguarded
+  }
+  try {
   const queue = [...providers];
   const runOne = async (provider: EconomicDataProvider): Promise<IngestionResult> => {
       try {
@@ -294,6 +315,12 @@ export async function runAllIngestion(
   });
   await Promise.allSettled(workers);
   return results;
+  } finally {
+    if (lockClient) {
+      await lockClient.query("select pg_advisory_unlock(727272)").catch(() => undefined);
+      lockClient.release();
+    }
+  }
 }
 
 export async function ingestionStatus(knownProviders: string[] = []): Promise<Array<{
