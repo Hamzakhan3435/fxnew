@@ -138,20 +138,29 @@ only, not financial advice, no profit promise, no entry/SL/TP is fabricated.
 
 ## Ads, SEO, revenue readiness
 
-- AdSlot components (header, desktop sidebar, in-feed, mobile) via
-  `VITE_ADS_ENABLED`, `VITE_ADSENSE_CLIENT_ID`, `VITE_ADSENSE_SLOT_*` — read
-  at runtime from `/config.js` (public values only), so on Vercel/container
+- AdSlot components (header, desktop sidebar, in-feed, mobile, native) for
+  one network at a time: Adsterra (`VITE_AD_NETWORK=adsterra` +
+  `VITE_ADSTERRA_*` zone script URLs) or AdSense (`VITE_ADSENSE_CLIENT_ID`,
+  `VITE_ADSENSE_SLOT_*`), gated by `VITE_ADS_ENABLED`. Values are read at
+  runtime from `/config.js` (public values only), so on Vercel/container
   deployments set them as Production env vars and redeploy; no client rebuild
-  or Docker build args needed. Reserved
-  space (no layout shift), no popups/accidental-click placement, no script when
-  disabled or before cookie consent. `ads.txt` ships as a placeholder to replace
-  with your publisher ID. **AdSense approval and earnings are not guaranteed**;
-  visitors in some regions require a Google-certified consent platform — enable
-  one in AdSense where required (the built-in banner is not a certified CMP).
+  or Docker build args needed. Reserved space (no layout shift), in-page
+  banner/native only (no popunder/social-bar overlays), no script when
+  disabled, before cookie consent, or without the owner's own approved codes
+  — no ad codes ship in this repo. `ads.txt` ships as a placeholder to
+  replace with your AdSense publisher ID. **Ad approval and earnings are not
+  guaranteed**; visitors in some regions require a Google-certified consent
+  platform — enable one in AdSense where required (the built-in banner is
+  not a certified CMP). See `docs/TRAFFIC.md` for the full ads + legitimate
+  traffic plan (Search Console, RSS `/feed.xml`, share buttons, content
+  cadence). No bot/incentivized/bought traffic — ad networks ban it.
 - Original explanatory content for all 31 indicators (`/indicators/:slug`) supports
-  approval and SEO. Event and indicator pages are server-rendered shells with meta
-  tags, Open Graph and JSON-LD; dynamic `/sitemap.xml`, `robots.txt`, optional
-  Plausible analytics (`VITE_PLAUSIBLE_DOMAIN`, no cookies).
+  approval and SEO. Home, news, indicators, signals, markets, learn, event and
+  indicator pages are server-rendered shells with meta tags, canonical, Open
+  Graph/Twitter cards and JSON-LD; dynamic `/sitemap.xml` (with lastmod),
+  `/robots.txt`, RSS `/feed.xml`, optional Search Console verification via
+  `GOOGLE_SITE_VERIFICATION` env, optional Plausible analytics
+  (`VITE_PLAUSIBLE_DOMAIN`, no cookies).
 - Privacy Policy, Terms, About, Contact and financial risk disclaimer pages included.
 
 ## Deployment (Render + Supabase + Cloudinary)

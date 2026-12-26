@@ -29,3 +29,45 @@ describe("session time conversion", () => {
     expect(isInSession(new Date("2026-01-15T12:30:00Z"), "NEW_YORK")).toBe(false);
   });
 });
+
+import { adsterraZoneKey, buildShareLinks, isValidAdScriptUrl, parseAdNetwork, shouldLoadAd } from "./index.js";
+
+describe("ad gating", () => {
+  const zone = "https://www.highperformanceformat.com/abc123/invoke.js";
+  it("never loads when disabled or without consent", () => {
+    expect(shouldLoadAd({ enabled: false, consent: true, network: "adsterra", adsterraScriptUrl: zone })).toBe(false);
+    expect(shouldLoadAd({ enabled: true, consent: false, network: "adsterra", adsterraScriptUrl: zone })).toBe(false);
+    expect(shouldLoadAd({ enabled: true, consent: false, network: "adsense", adsenseClientId: "ca-pub-1", adsenseSlotId: "2" })).toBe(false);
+  });
+  it("loads adsterra only with a valid https zone script", () => {
+    expect(shouldLoadAd({ enabled: true, consent: true, network: "adsterra", adsterraScriptUrl: zone })).toBe(true);
+    expect(shouldLoadAd({ enabled: true, consent: true, network: "adsterra", adsterraScriptUrl: null })).toBe(false);
+    expect(shouldLoadAd({ enabled: true, consent: true, network: "adsterra", adsterraScriptUrl: "javascript:alert(1)" })).toBe(false);
+    expect(shouldLoadAd({ enabled: true, consent: true, network: "adsterra", adsterraScriptUrl: "http://example.com/x/invoke.js" })).toBe(false);
+  });
+  it("keeps the adsense path intact", () => {
+    expect(shouldLoadAd({ enabled: true, consent: true, network: "adsense", adsenseClientId: "ca-pub-1", adsenseSlotId: "2" })).toBe(true);
+    expect(shouldLoadAd({ enabled: true, consent: true, network: "adsense", adsenseClientId: "ca-pub-1" })).toBe(false);
+    expect(parseAdNetwork("Adsterra")).toBe("adsterra");
+    expect(parseAdNetwork(undefined)).toBe("adsense");
+    expect(parseAdNetwork("something-else")).toBe("adsense");
+  });
+  it("validates script URLs and extracts the zone key", () => {
+    expect(isValidAdScriptUrl(zone)).toBe(true);
+    expect(isValidAdScriptUrl("https://user:pass@example.com/a/invoke.js")).toBe(false);
+    expect(isValidAdScriptUrl("https://example.com/a/page.html")).toBe(false);
+    expect(isValidAdScriptUrl("")).toBe(false);
+    expect(adsterraZoneKey(zone)).toBe("abc123");
+  });
+});
+
+describe("share links", () => {
+  it("builds encoded organic share URLs", () => {
+    const links = buildShareLinks("https://fxnewsignal.vercel.app/signals", "Daily Signals & bias");
+    expect(links.map((l) => l.label)).toEqual(["WhatsApp", "Telegram", "X", "Facebook"]);
+    for (const link of links) {
+      expect(link.href).toContain(encodeURIComponent("https://fxnewsignal.vercel.app/signals"));
+      expect(link.href.startsWith("https://")).toBe(true);
+    }
+  });
+});

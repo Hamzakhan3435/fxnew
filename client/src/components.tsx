@@ -1,65 +1,126 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
-import type { Impact } from "@meridian/shared";
+import {
+  adsterraZoneKey, buildShareLinks, parseAdNetwork, shouldLoadAd,
+  type AdPosition, type Impact
+} from "@meridian/shared";
 
-export type AdPosition = "header" | "sidebar" | "infeed" | "mobile";
+export type { AdPosition };
 
-const SLOT_ENV: Record<AdPosition, string | undefined> = {
+const SLOT_ENV: Partial<Record<AdPosition, string | undefined>> = {
   header: import.meta.env.VITE_ADSENSE_SLOT_HEADER,
   sidebar: import.meta.env.VITE_ADSENSE_SLOT_SIDEBAR,
   infeed: import.meta.env.VITE_ADSENSE_SLOT_INFEED,
   mobile: import.meta.env.VITE_ADSENSE_SLOT_MOBILE
 };
 
+const ZONE_ENV: Record<AdPosition, string | undefined> = {
+  header: import.meta.env.VITE_ADSTERRA_HEADER,
+  sidebar: import.meta.env.VITE_ADSTERRA_SIDEBAR,
+  infeed: import.meta.env.VITE_ADSTERRA_INFEED,
+  mobile: import.meta.env.VITE_ADSTERRA_MOBILE,
+  native: import.meta.env.VITE_ADSTERRA_NATIVE
+};
+
 // Runtime public config (/config.js) wins over build-time VITE_* values so
 // ads can be enabled from host env vars + redeploy on container deployments
-// where Docker build args may not be passed. Publisher/slot IDs are public.
+// where Docker build args may not be passed. Publisher/slot/zone IDs are
+// public by design; no codes are bundled with the app.
 const runtimeConfig = () =>
   (typeof window !== "undefined" ? window.__MERIDIAN_CONFIG__ : undefined);
 
 const AD_HEIGHT: Record<AdPosition, string> = {
-  header: "min-h-[90px]", sidebar: "min-h-[250px]", infeed: "min-h-[120px]", mobile: "min-h-[100px]"
+  header: "min-h-[90px]", sidebar: "min-h-[250px]", infeed: "min-h-[120px]",
+  mobile: "min-h-[100px]", native: "min-h-[120px]"
+};
+
+// Standard Adsterra display-banner sizes per placement. The zone the owner
+// creates in her Adsterra account should match these sizes (see
+// docs/TRAFFIC.md); native banners size themselves.
+const ADSTERRA_SIZE: Partial<Record<AdPosition, { width: number; height: number }>> = {
+  header: { width: 728, height: 90 },
+  sidebar: { width: 300, height: 250 },
+  infeed: { width: 468, height: 60 },
+  mobile: { width: 320, height: 50 }
 };
 
 export function hasConsent(): boolean {
   return localStorage.getItem("meridian-cookie-consent") === "accepted";
 }
 
-/**
- * Google AdSense slot. Renders nothing when ads are disabled, a labeled
- * placeholder in development, and loads no ad script before cookie consent.
- * AdSense approval is required and not guaranteed.
- */
-export function AdSlot({ position, className = "" }: { position: AdPosition; className?: string }) {
-  const runtime = runtimeConfig();
-  const enabled = runtime?.adsEnabled ?? import.meta.env.VITE_ADS_ENABLED === "true";
-  const clientId = runtime?.adsenseClientId ?? import.meta.env.VITE_ADSENSE_CLIENT_ID;
-  const slotId = runtime?.adsenseSlots?.[position] ?? SLOT_ENV[position];
+function useConsent(): boolean {
   const [consent, setConsent] = useState(hasConsent);
-
   useEffect(() => {
     const listener = () => setConsent(hasConsent());
     window.addEventListener("meridian-consent", listener);
     return () => window.removeEventListener("meridian-consent", listener);
   }, []);
+  return consent;
+}
+
+/**
+ * Ad slot for the configured network (VITE_AD_NETWORK=adsense|adsterra).
+ * Renders nothing in production when ads are disabled, a labeled
+ * placeholder in development, and loads no ad script before cookie
+ * consent or without the owner's own approved codes. Space is reserved
+ * up front so enabling ads causes no layout shift on any screen size.
+ * Only in-page banner/native placements are supported — no popunder or
+ * social-bar overlays, by design (see docs/TRAFFIC.md).
+ */
+export function AdSlot({ position, className = "" }: { position: AdPosition; className?: string }) {
+  const runtime = runtimeConfig();
+  const enabled = runtime?.adsEnabled ?? import.meta.env.VITE_ADS_ENABLED === "true";
+  const network = runtime?.adNetwork ?? parseAdNetwork(import.meta.env.VITE_AD_NETWORK);
+  const clientId = runtime?.adsenseClientId ?? import.meta.env.VITE_ADSENSE_CLIENT_ID;
+  const slotId = runtime?.adsenseSlots?.[position] ?? SLOT_ENV[position];
+  const zoneUrl = runtime?.adsterraZones?.[position] ?? ZONE_ENV[position];
+  const nativeContainer = runtime?.adsterraNativeContainer
+    ?? import.meta.env.VITE_ADSTERRA_NATIVE_CONTAINER;
+  const consent = useConsent();
+  const containerRef = useRef<HTMLDivElement>(null);
+  const load = shouldLoadAd({
+    enabled, consent, network,
+    adsenseClientId: clientId, adsenseSlotId: slotId, adsterraScriptUrl: zoneUrl
+  });
 
   useEffect(() => {
-    if (!enabled || !consent || !clientId || !slotId) return;
-    const existing = document.querySelector<HTMLScriptElement>("script[data-adsbygoogle]");
-    if (!existing) {
-      const script = document.createElement("script");
-      script.async = true;
-      script.src = `https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${encodeURIComponent(clientId)}`;
-      script.crossOrigin = "anonymous";
-      script.dataset.adsbygoogle = "true";
-      document.head.appendChild(script);
+    if (!load) return;
+    if (network === "adsense") {
+      const existing = document.querySelector<HTMLScriptElement>("script[data-adsbygoogle]");
+      if (!existing) {
+        const script = document.createElement("script");
+        script.async = true;
+        script.src = `https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${encodeURIComponent(clientId ?? "")}`;
+        script.crossOrigin = "anonymous";
+        script.dataset.adsbygoogle = "true";
+        document.head.appendChild(script);
+      }
+      try {
+        (window.adsbygoogle = window.adsbygoogle ?? []).push({});
+      } catch {
+        // Ad blockers may prevent loading; the reserved space stays empty.
+      }
+      return;
     }
-    try {
-      (window.adsbygoogle = window.adsbygoogle ?? []).push({});
-    } catch {
-      // Ad blockers may prevent loading; the reserved space stays empty.
+    // Adsterra: append the zone's own invoke.js inside this slot's
+    // container, once. Banner zones read window.atOptions (key + size);
+    // native zones render into their container element.
+    const container = containerRef.current;
+    if (!container || !zoneUrl) return;
+    if (container.querySelector(`script[data-adsterra="${position}"]`)) return;
+    const size = ADSTERRA_SIZE[position];
+    if (size) {
+      window.atOptions = {
+        key: adsterraZoneKey(zoneUrl) ?? "",
+        format: "iframe", height: size.height, width: size.width, params: {}
+      };
     }
-  }, [enabled, consent, clientId, slotId]);
+    const script = document.createElement("script");
+    script.async = true;
+    script.src = zoneUrl;
+    script.dataset.adsterra = position;
+    container.appendChild(script);
+  }, [load, network, clientId, zoneUrl, position]);
 
   if (!enabled) {
     if (import.meta.env.PROD) return null;
@@ -70,14 +131,52 @@ export function AdSlot({ position, className = "" }: { position: AdPosition; cla
       </div>
     );
   }
-  if (!consent || !clientId || !slotId) {
+  if (!load) {
     return <div aria-hidden="true" className={`${AD_HEIGHT[position]} ${className}`} />;
+  }
+  if (network === "adsterra") {
+    return (
+      <div aria-label="Advertisement"
+        className={`${AD_HEIGHT[position]} flex items-start justify-center overflow-hidden ${className}`}>
+        <div ref={containerRef} className="max-w-full overflow-hidden"
+          {...(position === "native" && nativeContainer ? { id: nativeContainer } : {})} />
+      </div>
+    );
   }
   return (
     <div aria-label="Advertisement" className={`${AD_HEIGHT[position]} overflow-hidden ${className}`}>
       <ins className="adsbygoogle block" style={{ display: "block" }}
-        data-ad-client={clientId} data-ad-slot={slotId}
+        data-ad-client={clientId ?? undefined} data-ad-slot={slotId ?? undefined}
         data-ad-format="auto" data-full-width-responsive="true" />
+    </div>
+  );
+}
+
+/** Organic share buttons (WhatsApp/Telegram/X/Facebook + copy link). */
+export function ShareButtons({ title, path }: { title: string; path?: string }) {
+  const [copied, setCopied] = useState(false);
+  const url = typeof window !== "undefined"
+    ? `${window.location.origin}${path ?? window.location.pathname}` : (path ?? "/");
+  const links = buildShareLinks(url, title);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  };
+  const btn = "flex min-h-11 items-center rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-100 dark:border-slate-600 dark:hover:bg-slate-800";
+  return (
+    <div className="flex flex-wrap items-center gap-2" aria-label="Share this page">
+      <span className="text-sm font-medium text-slate-600 dark:text-slate-400">Share:</span>
+      {links.map((link) => (
+        <a key={link.label} href={link.href} target="_blank" rel="noreferrer" className={btn}>{link.label}</a>
+      ))}
+      <button type="button" onClick={() => void copy()} className={btn}>
+        {copied ? "Link copied" : "Copy link"}
+      </button>
     </div>
   );
 }
@@ -207,6 +306,7 @@ export function Layout({ children }: { children: ReactNode }) {
             <Link className="flex min-h-11 items-center underline" to="/terms">Terms</Link>
             <Link className="flex min-h-11 items-center underline" to="/contact">Contact</Link>
             <Link className="flex min-h-11 items-center underline" to="/disclaimer">Risk Disclaimer</Link>
+            <a className="flex min-h-11 items-center underline" href="/feed.xml">RSS Feed</a>
           </nav>
           <p>
             Trading foreign exchange carries a high level of risk and may not be suitable for all investors.

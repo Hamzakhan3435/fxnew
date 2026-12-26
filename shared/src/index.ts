@@ -214,3 +214,76 @@ export function cloudinaryOptimized(url: string | null, width = 1200): string | 
   if (index === -1) return url;
   return `${url.slice(0, index + marker.length)}f_auto,q_auto,w_${width},c_limit/${url.slice(index + marker.length)}`;
 }
+
+// ------------------------------------------------------------------ ads
+// Two ad networks are supported, selected by env (VITE_AD_NETWORK):
+// "adsense" (default, existing behaviour) or "adsterra". Ads stay OFF
+// until the owner enables them AND supplies her own approved codes AND
+// the visitor accepts cookies. No codes are bundled with the app.
+export const AD_POSITIONS = ["header", "sidebar", "infeed", "mobile", "native"] as const;
+export type AdPosition = (typeof AD_POSITIONS)[number];
+export type AdNetwork = "adsense" | "adsterra";
+
+export function parseAdNetwork(value: string | null | undefined): AdNetwork {
+  return value?.trim().toLowerCase() === "adsterra" ? "adsterra" : "adsense";
+}
+
+/**
+ * An Adsterra zone is configured as the full https script URL from the
+ * publisher's own ad code (the invoke.js URL). Only https .js URLs with
+ * a real hostname and no embedded credentials are accepted, so a typo or
+ * a javascript:/data: value can never become a script tag.
+ */
+export function isValidAdScriptUrl(value: string | null | undefined): value is string {
+  if (!value) return false;
+  try {
+    const url = new URL(value.trim());
+    return url.protocol === "https:"
+      && url.hostname.includes(".")
+      && !url.username && !url.password
+      && url.pathname.toLowerCase().endsWith(".js");
+  } catch {
+    return false;
+  }
+}
+
+/** Zone key = path segment before invoke.js in an Adsterra script URL. */
+export function adsterraZoneKey(scriptUrl: string): string | null {
+  try {
+    const parts = new URL(scriptUrl).pathname.split("/").filter(Boolean);
+    return parts.length >= 2 ? parts[parts.length - 2] : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface AdGateInput {
+  enabled: boolean;
+  consent: boolean;
+  network: AdNetwork;
+  adsenseClientId?: string | null;
+  adsenseSlotId?: string | null;
+  adsterraScriptUrl?: string | null;
+}
+
+/** Single source of truth for whether an ad script may load at all. */
+export function shouldLoadAd(input: AdGateInput): boolean {
+  if (!input.enabled || !input.consent) return false;
+  if (input.network === "adsterra") return isValidAdScriptUrl(input.adsterraScriptUrl);
+  return Boolean(input.adsenseClientId && input.adsenseSlotId);
+}
+
+// ---------------------------------------------------------------- sharing
+export interface ShareLink { label: string; href: string }
+
+/** Organic share-intent links (no tracking, no auto-posting). */
+export function buildShareLinks(url: string, title: string): ShareLink[] {
+  const u = encodeURIComponent(url);
+  const t = encodeURIComponent(title);
+  return [
+    { label: "WhatsApp", href: `https://wa.me/?text=${t}%20${u}` },
+    { label: "Telegram", href: `https://t.me/share/url?url=${u}&text=${t}` },
+    { label: "X", href: `https://twitter.com/intent/tweet?url=${u}&text=${t}` },
+    { label: "Facebook", href: `https://www.facebook.com/sharer/sharer.php?u=${u}` }
+  ];
+}

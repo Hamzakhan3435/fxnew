@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CURRENCIES, IMPACTS, cloudinaryOptimized, formatValue, type CurrencyCode, type Impact } from "@meridian/shared";
 import { api } from "./api";
-import { AdSlot, EmptyState, ErrorState, ImpactBadge, LoadingState } from "./components";
+import { AdSlot, EmptyState, ErrorState, ImpactBadge, LoadingState, ShareButtons } from "./components";
 import { formatDateTime, usePageTitle } from "./utils";
 
 export function NewsPage() {
@@ -15,7 +15,11 @@ export function NewsPage() {
       <h1 className="text-2xl font-bold">Market News</h1>
       <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
         Original Meridian FX articles and official central-bank releases, always with source and link.
+        Subscribe via <a className="underline" href="/feed.xml">RSS</a>.
       </p>
+      <div className="mt-4">
+        <ShareButtons title="Meridian FX Market News" path="/news" />
+      </div>
       <div className="mt-5">
         {query.isLoading && <LoadingState label="Loading news" />}
         {query.isError && <ErrorState message={query.error.message} onRetry={() => void query.refetch()} />}
@@ -45,6 +49,7 @@ export function NewsPage() {
             </li>
           ))}
         </ul>
+        <AdSlot position="native" className="mt-4" />
         {query.data && query.data.pagination.total > query.data.pagination.pageSize && (
           <nav aria-label="News pages" className="mt-5 flex gap-3 text-sm">
             <button disabled={page <= 1} onClick={() => setPage((p) => p - 1)}

@@ -7,7 +7,7 @@ import rateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
 import { z } from "zod";
 import {
-  currencySchema, filterEvents, impactSchema, sessionSchema,
+  currencySchema, filterEvents, impactSchema, isValidAdScriptUrl, parseAdNetwork, sessionSchema,
   type AlertPreferenceDTO, type EventDTO, type IndicatorDTO, type NewsDTO
 } from "@meridian/shared";
 import { cloudinaryConfigured, config, priceFeedConfigured } from "./config.js";
@@ -195,13 +195,25 @@ export async function buildApp() {
     // source and ads.txt); serving them at runtime lets ads be enabled from
     // host env vars without a client rebuild.
     adsEnabled: config.VITE_ADS_ENABLED === "true",
+    adNetwork: parseAdNetwork(config.VITE_AD_NETWORK),
     adsenseClientId: config.VITE_ADSENSE_CLIENT_ID ?? null,
     adsenseSlots: {
       header: config.VITE_ADSENSE_SLOT_HEADER ?? null,
       sidebar: config.VITE_ADSENSE_SLOT_SIDEBAR ?? null,
       infeed: config.VITE_ADSENSE_SLOT_INFEED ?? null,
       mobile: config.VITE_ADSENSE_SLOT_MOBILE ?? null
-    }
+    },
+    // Adsterra zone script URLs from the owner's approved account. Only
+    // well-formed https .js URLs are ever served to the client; anything
+    // else is dropped to null so a bad env value cannot inject a script.
+    adsterraZones: {
+      header: isValidAdScriptUrl(config.VITE_ADSTERRA_HEADER) ? config.VITE_ADSTERRA_HEADER : null,
+      sidebar: isValidAdScriptUrl(config.VITE_ADSTERRA_SIDEBAR) ? config.VITE_ADSTERRA_SIDEBAR : null,
+      infeed: isValidAdScriptUrl(config.VITE_ADSTERRA_INFEED) ? config.VITE_ADSTERRA_INFEED : null,
+      mobile: isValidAdScriptUrl(config.VITE_ADSTERRA_MOBILE) ? config.VITE_ADSTERRA_MOBILE : null,
+      native: isValidAdScriptUrl(config.VITE_ADSTERRA_NATIVE) ? config.VITE_ADSTERRA_NATIVE : null
+    },
+    adsterraNativeContainer: config.VITE_ADSTERRA_NATIVE_CONTAINER ?? null
   });
   app.get("/api/v1/public-config", async (_request, reply) =>
     reply.header("cache-control", "no-store").send({ data: publicConfig() }));
@@ -652,17 +664,70 @@ export async function buildApp() {
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
 
+  const siteBase = () => config.SITE_URL.replace(/\/$/, "");
+
+  // Dynamic robots.txt so the Sitemap line is an absolute URL on whatever
+  // domain SITE_URL points at (a relative Sitemap line is ignored).
+  app.get("/robots.txt", async (_request, reply) => reply.type("text/plain").send(
+    `User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /admin\n\nSitemap: ${siteBase()}/sitemap.xml\n`
+  ));
+
+  // RSS feed of published news (official headlines + original articles,
+  // always with source). Lets readers/aggregators follow the site without
+  // any account or third-party posting.
+  app.get("/feed.xml", async (_request, reply) => {
+    const base = siteBase();
+    const rows = await query<NewsRow>(
+      `select id, title, summary, body, source_name, source_url, image_url, currencies, published_at
+       from public.news_items where status = 'published' order by published_at desc limit 50`
+    ).catch(() => [] as NewsRow[]);
+    const items = rows.map((row) => {
+      const link = row.source_url || `${base}/news`;
+      const description = [row.summary, `Source: ${row.source_name}`].filter(Boolean).join(" — ");
+      return "    <item>\n"
+        + `      <title>${escapeHtml(row.title)}</title>\n`
+        + `      <link>${escapeHtml(link)}</link>\n`
+        + `      <guid isPermaLink="false">${escapeHtml(row.id)}</guid>\n`
+        + `      <pubDate>${new Date(row.published_at).toUTCString()}</pubDate>\n`
+        + `      <description>${escapeHtml(description)}</description>\n`
+        + "    </item>";
+    }).join("\n");
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>\n`
+      + `<rss version="2.0"><channel>\n`
+      + `  <title>Meridian FX — Market News</title>\n`
+      + `  <link>${base}/news</link>\n`
+      + `  <description>Official central-bank headlines and original Meridian FX articles, always with source and link.</description>\n`
+      + `  <language>en</language>\n`
+      + (items ? `${items}\n` : "")
+      + `</channel></rss>\n`;
+    return reply.header("cache-control", "public, max-age=900")
+      .type("application/rss+xml").send(xml);
+  });
+
   app.get("/sitemap.xml", async (_request, reply) => {
-    const base = config.SITE_URL.replace(/\/$/, "");
-    const urls = ["/", "/news", "/indicators", "/signals", "/markets", "/learn", "/about", "/privacy", "/terms", "/contact", "/disclaimer"];
+    const base = siteBase();
+    const today = new Date().toISOString().slice(0, 10);
+    const urls: Array<{ path: string; lastmod?: string; changefreq?: string }> = [
+      { path: "/", lastmod: today, changefreq: "daily" },
+      { path: "/news", lastmod: today, changefreq: "daily" },
+      { path: "/signals", lastmod: today, changefreq: "daily" },
+      { path: "/markets", lastmod: today, changefreq: "daily" },
+      { path: "/indicators", changefreq: "weekly" },
+      { path: "/learn", changefreq: "weekly" },
+      { path: "/about" }, { path: "/privacy" }, { path: "/terms" },
+      { path: "/contact" }, { path: "/disclaimer" }
+    ];
     const indicators = await query<{ slug: string }>("select slug from public.indicators").catch(() => []);
-    const events = await query<{ id: string }>(
-      "select id from public.events where status <> 'cancelled' order by scheduled_at desc limit 500"
+    const events = await query<{ id: string; scheduled_at: string }>(
+      "select id, scheduled_at from public.events where status <> 'cancelled' order by scheduled_at desc limit 500"
     ).catch(() => []);
-    for (const i of indicators) urls.push(`/indicators/${i.slug}`);
-    for (const e of events) urls.push(`/events/${e.id}`);
+    for (const i of indicators) urls.push({ path: `/indicators/${i.slug}`, changefreq: "weekly" });
+    for (const e of events) urls.push({ path: `/events/${e.id}`, lastmod: String(e.scheduled_at).slice(0, 10) });
     const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n`
-      + urls.map((u) => `  <url><loc>${base}${u}</loc></url>`).join("\n")
+      + urls.map((u) => `  <url><loc>${base}${u.path}</loc>`
+        + (u.lastmod ? `<lastmod>${u.lastmod}</lastmod>` : "")
+        + (u.changefreq ? `<changefreq>${u.changefreq}</changefreq>` : "")
+        + `</url>`).join("\n")
       + "\n</urlset>\n";
     return reply.type("application/xml").send(xml);
   });
@@ -670,15 +735,28 @@ export async function buildApp() {
   if (existsSync(clientDist)) {
     await app.register(fastifyStatic, { root: clientDist, wildcard: false, index: false });
 
-    const renderShell = (title: string, description: string, bodyHtml: string, jsonLd?: object) => {
+    const renderShell = (title: string, description: string, bodyHtml: string, jsonLd?: object, path = "/") => {
+      const base = siteBase();
+      const canonical = `${base}${path}`;
       let html = readFileSync(indexHtmlPath, "utf8");
       html = html.replace(/<title>[\s\S]*?<\/title>/, `<title>${escapeHtml(title)}</title>`);
       html = html.replace(
         /<meta name="description" content="[^"]*" \/>/,
         `<meta name="description" content="${escapeHtml(description)}" />`
       );
-      const head = `<meta property="og:title" content="${escapeHtml(title)}" />`
+      // Replace the static OG tags from index.html with page-specific ones.
+      html = html.replace(/<meta property="og:[^"]*" content="[^"]*" \/>\n?/g, "");
+      const head = `<link rel="canonical" href="${escapeHtml(canonical)}" />`
+        + `<meta property="og:title" content="${escapeHtml(title)}" />`
         + `<meta property="og:description" content="${escapeHtml(description)}" />`
+        + `<meta property="og:type" content="website" />`
+        + `<meta property="og:url" content="${escapeHtml(canonical)}" />`
+        + `<meta property="og:image" content="${base}/og-image.svg" />`
+        + `<meta name="twitter:title" content="${escapeHtml(title)}" />`
+        + `<meta name="twitter:description" content="${escapeHtml(description)}" />`
+        + `<link rel="alternate" type="application/rss+xml" title="Meridian FX Market News" href="${base}/feed.xml" />`
+        + (config.GOOGLE_SITE_VERIFICATION
+          ? `<meta name="google-site-verification" content="${escapeHtml(config.GOOGLE_SITE_VERIFICATION)}" />` : "")
         + (jsonLd ? `<script type="application/ld+json">${JSON.stringify(jsonLd)}</script>` : "");
       html = html.replace("</head>", `${head}</head>`);
       html = html.replace('<div id="root"></div>', `<div id="root"></div><noscript>${bodyHtml}</noscript>`);
@@ -704,7 +782,7 @@ export async function buildApp() {
       return reply.type("text/html").send(renderShell(title, description, body, {
         "@context": "https://schema.org", "@type": "Event", name: event.title,
         startDate: event.scheduledAt
-      }));
+      }, `/events/${event.id}`));
     });
 
     app.get("/indicators/:slug", async (request, reply) => {
@@ -720,11 +798,26 @@ export async function buildApp() {
       const body = `<h1>${escapeHtml(row.currency_code)} ${escapeHtml(row.name)}</h1>`
         + `<p>${escapeHtml(row.description)}</p><p>${escapeHtml(row.why_it_matters)}</p>`
         + `<p>Source: ${escapeHtml(row.source_name)}</p>`;
-      return reply.type("text/html").send(renderShell(title, row.description, body));
+      return reply.type("text/html").send(renderShell(title, row.description, body, undefined, `/indicators/${slug}`));
     });
 
     // Indexable shells for the content sections (meta/OG + noscript summary).
     const sectionPages: Record<string, { title: string; description: string; body: string }> = {
+      "/": {
+        title: "Meridian FX — Forex Economic Calendar & Market News",
+        description: "Forex economic calendar with actual, forecast and previous values from official sources, daily educational signals, currency strength, central-bank rates and market news for USD, EUR, GBP, JPY, AUD, NZD, CAD, CHF and CNY.",
+        body: "<h1>Meridian FX — Forex Economic Calendar</h1><p>High-impact economic events with actual, forecast and previous values, attributed to official sources (BLS, Eurostat, ECB, Bank of England, Bank of Canada, BIS). Daily educational signals, market overview and original guides. Missing values show as — and are never invented.</p>"
+      },
+      "/news": {
+        title: "Market News — Meridian FX",
+        description: "Official central-bank headlines (Federal Reserve, ECB) and original Meridian FX articles, always with source and link.",
+        body: "<h1>Market News</h1><p>Official central-bank releases and original articles with source attribution. Subscribe via the RSS feed at /feed.xml.</p>"
+      },
+      "/indicators": {
+        title: "Economic Indicators — Meridian FX",
+        description: "Original explanations of 31 forex economic indicators across 9 currencies: what they measure, why they matter, and their official source.",
+        body: "<h1>Economic Indicators</h1><p>What each indicator measures, why traders watch it, and which official source publishes it.</p>"
+      },
       "/signals": {
         title: "Daily Signals — Educational Market Bias — Meridian FX",
         description: "Transparent rule-based daily bias for the US dollar index and major forex pairs from ECB reference rates and the Federal Reserve H.10 index. Educational, not financial advice.",
@@ -743,7 +836,8 @@ export async function buildApp() {
     };
     for (const [path, page] of Object.entries(sectionPages)) {
       app.get(path, async (_request, reply) =>
-        reply.header("cache-control", "no-cache").type("text/html").send(renderShell(page.title, page.description, page.body)));
+        reply.header("cache-control", "no-cache").type("text/html").send(renderShell(page.title, page.description, page.body,
+          path === "/" ? { "@context": "https://schema.org", "@type": "WebSite", name: "Meridian FX", url: `${siteBase()}/` } : undefined, path)));
     }
 
     app.get("/*", async (request, reply) => {

@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CURRENCIES, IMPACTS, formatValue } from "@meridian/shared";
 import { api, type AdminEventInput, type AdminNewsInput } from "./api";
 import { supabase, supabaseConfigured } from "./supabase";
-import { EmptyState, ErrorState, ImpactBadge, LoadingState } from "./components";
+import { EmptyState, ErrorState, ImpactBadge, LoadingState, ShareButtons } from "./components";
 import { formatDateTime, usePageTitle } from "./utils";
 
 const inputClass = "mt-1 min-h-11 w-full rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-600 dark:bg-slate-800";
@@ -212,6 +212,9 @@ export function EventPage() {
           : event.sourceName}
         {event.forecastSource ? ` · Forecast: ${event.forecastSource}` : " · No consensus forecast available"}
       </p>
+      <div className="mt-5">
+        <ShareButtons title={`${event.currency} ${event.title} — Meridian FX`} path={`/events/${event.id}`} />
+      </div>
     </article>
   );
 }

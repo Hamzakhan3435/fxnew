@@ -24,6 +24,14 @@
       "destination": "/api/index"
     },
     {
+      "source": "/robots.txt",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/feed.xml",
+      "destination": "/api/index"
+    },
+    {
       "source": "/events/:id",
       "destination": "/api/index"
     },

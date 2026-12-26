@@ -2,7 +2,7 @@ import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { api, type SignalDTO } from "./api";
-import { AdSlot, EmptyState, ErrorState, LoadingState } from "./components";
+import { AdSlot, EmptyState, ErrorState, LoadingState, ShareButtons } from "./components";
 import { usePageTitle } from "./utils";
 
 const fmt = (value: number | null, suffix = "") =>
@@ -85,6 +85,9 @@ export function SignalsPage() {
         live tradable prices. This is educational information, <strong>not financial advice</strong>,
         and no profit is promised or implied.
       </p>
+      <div className="mt-4">
+        <ShareButtons title="Meridian FX Daily Signals — educational bias from official reference rates" path="/signals" />
+      </div>
       <div className="mt-5 space-y-5">
         {query.isLoading && <LoadingState label="Loading daily signals" />}
         {query.isError && <ErrorState message={query.error.message} onRetry={() => void query.refetch()} />}
@@ -217,7 +220,11 @@ export function MarketsPage() {
           <Link className="font-medium text-teal-700 underline dark:text-teal-300" to="/learn">guides</Link> explain
           what order-flow indicators measure.
         </p>
+        <div className="mt-4">
+          <ShareButtons title="Meridian FX Market Overview — currency strength and central bank rates" path="/markets" />
+        </div>
       </article>
+      <AdSlot position="native" />
     </section>
   );
 }
@@ -309,7 +316,11 @@ export function LearnPage() {
           <Link className="font-medium text-teal-700 underline dark:text-teal-300" to="/signals">daily signals</Link> and{" "}
           <Link className="font-medium text-teal-700 underline dark:text-teal-300" to="/markets">market overview</Link>.
         </p>
+        <div className="mt-4">
+          <ShareButtons title="Meridian FX Learn — original forex guides" path="/learn" />
+        </div>
       </article>
+      <AdSlot position="native" />
     </section>
   );
 }
