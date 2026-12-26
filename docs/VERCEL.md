@@ -59,3 +59,9 @@ function in `api/index.js`). On Vercel the free Hobby plan gives a free
 6. Custom domain later: Vercel project -> Settings -> Domains -> add the
    domain (bought from Vercel or elsewhere), then update `SITE_URL`,
    `CORS_ORIGIN` and Supabase Auth URLs, and redeploy.
+
+Note: the Docker image definition lives in `deploy/Dockerfile`, not the
+repository root. A root `Dockerfile` makes Vercel deploy the app as a
+container and ignore `vercel.json` (the client build then misses the
+`VITE_*` variables, breaking sign-in). For Render/Docker, point the
+service at `deploy/Dockerfile` with the repository root as build context.

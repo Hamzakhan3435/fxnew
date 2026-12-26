@@ -50,7 +50,7 @@ React Router 7 + Recharts 2 · Node 22 LTS + Fastify 5 + Zod · Supabase
 ```text
 meridian-fx/
 ├── .github/workflows/ci.yml     # Postgres service: migrations+seed, lint, typecheck, test, build
-├── Dockerfile                   # multi-stage; one service serves API + React app
+├── deploy/Dockerfile            # multi-stage (Render/Docker); kept out of root so Vercel uses vercel.json
 ├── docker-compose.yml           # local Postgres only (full stack: supabase start)
 ├── supabase/
 │   ├── config.toml
