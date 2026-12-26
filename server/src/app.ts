@@ -170,6 +170,21 @@ export async function buildApp() {
     }
   });
 
+  // Public runtime config: ONLY the Supabase URL and publishable (anon) key,
+  // which are designed to be public. This lets container deployments (where
+  // VITE_* build args are unavailable) configure login from runtime env.
+  // Server secrets (service-role key, DATABASE_URL, Cloudinary secret) are
+  // never included here.
+  const publicConfig = () => ({
+    supabaseUrl: config.SUPABASE_URL ?? null,
+    supabaseAnonKey: config.SUPABASE_ANON_KEY ?? null
+  });
+  app.get("/api/v1/public-config", async (_request, reply) =>
+    reply.header("cache-control", "no-store").send({ data: publicConfig() }));
+  app.get("/config.js", async (_request, reply) =>
+    reply.header("cache-control", "no-store").type("application/javascript")
+      .send(`window.__MERIDIAN_CONFIG__ = ${JSON.stringify(publicConfig())};`));
+
   app.get("/api/v1/events", async (request) => {
     const queryParams = eventsQuerySchema.parse(request.query);
     const cacheKey = `events:${JSON.stringify(queryParams)}`;

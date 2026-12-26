@@ -19,4 +19,5 @@ interface ImportMeta {
 
 interface Window {
   adsbygoogle?: unknown[];
+  __MERIDIAN_CONFIG__?: { supabaseUrl?: string | null; supabaseAnonKey?: string | null };
 }

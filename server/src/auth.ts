@@ -13,6 +13,7 @@ let serviceClient: SupabaseClient | null = null;
 function getServiceClient(): SupabaseClient {
   if (!serviceClient) {
     const key = config.SUPABASE_SERVICE_ROLE_KEY ?? config.SUPABASE_ANON_KEY;
+    if (!config.SUPABASE_URL) throw new Error("SUPABASE_URL is not configured");
     if (!key) throw new Error("SUPABASE_SERVICE_ROLE_KEY (or SUPABASE_ANON_KEY) is not configured");
     serviceClient = createClient(config.SUPABASE_URL, key, {
       auth: { persistSession: false, autoRefreshToken: false }
@@ -37,7 +38,9 @@ export function isAdmin(user: AuthUser | null): boolean {
  */
 export async function verifyToken(token: string | null): Promise<AuthUser | null> {
   if (!token) return null;
-  const { data, error } = await getServiceClient().auth.getUser(token);
+  let client: SupabaseClient;
+  try { client = getServiceClient(); } catch { return null; }
+  const { data, error } = await client.auth.getUser(token);
   if (error || !data.user) return null;
   const profile = await queryOne<{ role: string }>(
     "select role from public.profiles where id = $1",

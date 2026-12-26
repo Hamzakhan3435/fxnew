@@ -7,7 +7,7 @@ const schema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(4000),
   HOST: z.string().default("0.0.0.0"),
   DATABASE_URL: z.string().min(1),
-  SUPABASE_URL: z.string().url(),
+  SUPABASE_URL: z.string().url().optional(),
   SUPABASE_ANON_KEY: optional,
   SUPABASE_SERVICE_ROLE_KEY: optional,
   CORS_ORIGIN: z.string().default("http://localhost:5173"),
