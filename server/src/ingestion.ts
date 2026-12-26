@@ -14,6 +14,12 @@ export interface IngestionRepository {
   upsertEvent(event: ProviderEvent): Promise<void>;
   upsertObservation(observation: ProviderObservation): Promise<void>;
   upsertNews(item: ProviderNews): Promise<void>;
+  /** Optional bulk paths: one query per chunk instead of per record.
+   * Per-record upserts to a remote pooler took minutes and ingestion never
+   * finished inside a container request/background window. */
+  upsertEvents?(events: ProviderEvent[]): Promise<void>;
+  upsertObservations?(observations: ProviderObservation[]): Promise<void>;
+  upsertNewsItems?(items: ProviderNews[]): Promise<void>;
   refreshActuals(): Promise<void>;
   log(provider: string, status: "SUCCESS" | "FAILED" | "SKIPPED", message: string, records: number, startedAt: Date): Promise<void>;
 }
@@ -72,6 +78,86 @@ export class PgIngestionRepository implements IngestionRepository {
       [item.externalUid, item.title, item.summary, item.sourceName, item.sourceUrl,
        item.currencies, item.publishedAt]
     );
+  }
+
+
+  async upsertEvents(events: ProviderEvent[]): Promise<void> {
+    for (let i = 0; i < events.length; i += 50) {
+      const chunk = events.slice(i, i + 50);
+      const params: unknown[] = [];
+      const rows = chunk.map((event) => {
+        const base = params.length;
+        params.push(event.externalUid, event.indicatorSlug, event.title, event.currency,
+          event.impact, event.scheduledAt, event.referencePeriod, event.actual,
+          event.forecast, event.forecastSource, event.previous, event.unit,
+          event.sourceName, event.sourceUrl);
+        const ph = (n: number) => `$${base + n}`;
+        return `(${ph(1)}, (select id from public.indicators where slug = ${ph(2)}), ${ph(3)}, ${ph(4)}, ${ph(5)}, ${ph(6)}, ${ph(7)}, ${ph(8)}, ${ph(9)}, ${ph(10)}, ${ph(11)}, ${ph(12)}, case when ${ph(6)}::timestamptz <= now() and ${ph(8)}::numeric is not null then 'released' else 'scheduled' end, ${ph(13)}, ${ph(14)})`;
+      });
+      await query(
+        `insert into public.events
+           (external_uid, indicator_id, title, currency_code, impact, scheduled_at,
+            reference_period, actual, forecast, forecast_source, previous, unit,
+            status, source_name, source_url)
+         values ${rows.join(",")}
+         on conflict (external_uid) do update set
+           title = excluded.title, scheduled_at = excluded.scheduled_at,
+           reference_period = coalesce(excluded.reference_period, public.events.reference_period),
+           actual = coalesce(excluded.actual, public.events.actual),
+           forecast = coalesce(public.events.forecast, excluded.forecast),
+           forecast_source = coalesce(public.events.forecast_source, excluded.forecast_source),
+           previous = coalesce(excluded.previous, public.events.previous),
+           source_name = excluded.source_name, source_url = excluded.source_url`,
+        params
+      );
+    }
+  }
+
+  async upsertObservations(observations: ProviderObservation[]): Promise<void> {
+    for (let i = 0; i < observations.length; i += 100) {
+      const chunk = observations.slice(i, i + 100);
+      const params: unknown[] = [];
+      const rows = chunk.map((o) => {
+        const base = params.length;
+        params.push(o.indicatorSlug, o.period, o.periodStart, o.value, o.sourceName, o.sourceUrl);
+        const ph = (n: number) => `$${base + n}`;
+        return `(${ph(1)}, ${ph(2)}, ${ph(3)}, ${ph(4)}, ${ph(5)}, ${ph(6)})`;
+      });
+      await query(
+        `insert into public.indicator_observations
+           (indicator_id, period, period_start, value, source_name, source_url, retrieved_at)
+         select i.id, v.period, v.period_start::date, v.value::numeric, v.source_name, v.source_url, now()
+         from (values ${rows.join(",")}) as v(slug, period, period_start, value, source_name, source_url)
+         join public.indicators i on i.slug = v.slug
+         on conflict (indicator_id, period) do update set
+           value = excluded.value, source_name = excluded.source_name,
+           source_url = excluded.source_url, retrieved_at = now()`,
+        params
+      );
+    }
+  }
+
+  async upsertNewsItems(items: ProviderNews[]): Promise<void> {
+    for (let i = 0; i < items.length; i += 50) {
+      const chunk = items.slice(i, i + 50);
+      const params: unknown[] = [];
+      const rows = chunk.map((item) => {
+        const base = params.length;
+        params.push(item.externalUid, item.title, item.summary, item.sourceName,
+          item.sourceUrl, item.currencies, item.publishedAt);
+        const ph = (n: number) => `$${base + n}`;
+        return `(${ph(1)}, ${ph(2)}, ${ph(3)}, ${ph(4)}, ${ph(5)}, ${ph(6)}, 'published', ${ph(7)})`;
+      });
+      await query(
+        `insert into public.news_items
+           (external_uid, title, summary, source_name, source_url, currencies, status, published_at)
+         values ${rows.join(",")}
+         on conflict (external_uid) do update set
+           title = excluded.title, summary = excluded.summary,
+           source_name = excluded.source_name, source_url = excluded.source_url`,
+        params
+      );
+    }
   }
 
   /** Fill Actual/Previous on calendar events from official observations. */
@@ -139,9 +225,12 @@ export async function runIngestion(
       return { provider: provider.name, status: "SKIPPED", recordsProcessed: 0, message };
     }
     const payload: ProviderPayload = providerPayloadSchema.parse(raw);
-    for (const event of payload.events) await repository.upsertEvent(event);
-    for (const observation of payload.observations) await repository.upsertObservation(observation);
-    for (const item of payload.news) await repository.upsertNews(item);
+    if (repository.upsertEvents) await repository.upsertEvents(payload.events);
+    else for (const event of payload.events) await repository.upsertEvent(event);
+    if (repository.upsertObservations) await repository.upsertObservations(payload.observations);
+    else for (const observation of payload.observations) await repository.upsertObservation(observation);
+    if (repository.upsertNewsItems) await repository.upsertNewsItems(payload.news);
+    else for (const item of payload.news) await repository.upsertNews(item);
     await repository.refreshActuals();
     const records = payload.events.length + payload.observations.length + payload.news.length;
     await repository.log(provider.name, "SUCCESS", "Ingestion completed", records, startedAt);

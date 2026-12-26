@@ -144,6 +144,11 @@ export async function buildApp() {
   await app.register(helmet, { contentSecurityPolicy: false });
   await app.register(cors, { origin: config.CORS_ORIGIN.split(",").map((v) => v.trim()) });
   await app.register(rateLimit, { max: 300, timeWindow: "1 minute" });
+  app.addHook("onRequest", async (request) => {
+    if (request.url.startsWith("/api/")) {
+      maybeTriggerIngestion((message) => app.log.info(message));
+    }
+  });
 
   app.setErrorHandler((error, _request, reply) => {
     const maybeZod = error as { name?: string; issues?: unknown };
@@ -753,17 +758,29 @@ export async function buildApp() {
 }
 
 let ingestionInFlight = false;
+let lastIngestionTrigger = 0;
+/**
+ * Start ingestion if not already running and not triggered recently.
+ * Container instances can freeze between requests, so timers/background
+ * boot work alone may never progress; real traffic keeps the instance
+ * awake while ingestion runs. Throttled + in-flight guarded.
+ */
+export function maybeTriggerIngestion(log: (message: string) => void, force = false): void {
+  const throttleMs = Math.max(5, config.INGESTION_INTERVAL_MINUTES) * 60 * 1000;
+  if (ingestionInFlight) return;
+  if (!force && Date.now() - lastIngestionTrigger < throttleMs) return;
+  ingestionInFlight = true;
+  lastIngestionTrigger = Date.now();
+  void runAllIngestion(providers, repository, cache)
+    .then((results) => {
+      for (const result of results) log(`Ingestion ${result.provider}: ${result.status} (${result.recordsProcessed})`);
+    })
+    .catch((error: unknown) => log(`Ingestion run failed: ${error instanceof Error ? error.message : "unknown"}`))
+    .finally(() => { ingestionInFlight = false; });
+}
+
 export function startScheduler(log: (message: string) => void): NodeJS.Timeout {
-  const run = () => {
-    if (ingestionInFlight) return;
-    ingestionInFlight = true;
-    void runAllIngestion(providers, repository, cache)
-      .then((results) => {
-        for (const result of results) log(`Ingestion ${result.provider}: ${result.status} (${result.recordsProcessed})`);
-      })
-      .catch((error: unknown) => log(`Ingestion run failed: ${error instanceof Error ? error.message : "unknown"}`))
-      .finally(() => { ingestionInFlight = false; });
-  };
+  const run = () => maybeTriggerIngestion(log, true);
   const timer = setInterval(run, config.INGESTION_INTERVAL_MINUTES * 60 * 1000);
   timer.unref();
   return timer;
