@@ -10,7 +10,12 @@ import { config } from "./config.js";
  */
 export const pool = new pg.Pool({
   connectionString: config.DATABASE_URL,
-  max: process.env.VERCEL ? 2 : 10,
+  // Small pool: Supabase session-pooler connections are limited, and several
+  // container instances may run at once. A large pool exhausts the pooler
+  // (XX000) during parallel ingestion.
+  max: 4,
+  connectionTimeoutMillis: 10_000,
+  idleTimeoutMillis: 30_000,
   ssl: config.DATABASE_URL.includes("supabase.co") || config.DATABASE_URL.includes("sslmode=require")
     ? { rejectUnauthorized: false }
     : undefined

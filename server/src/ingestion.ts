@@ -181,8 +181,8 @@ export async function runAllIngestion(
   // Providers run in parallel: a slow or hanging source must not starve the
   // others (news previously never loaded because it was last in a
   // sequential queue behind a hanging provider).
-  const settled = await Promise.allSettled(
-    providers.map(async (provider) => {
+  const queue = [...providers];
+  const runOne = async (provider: EconomicDataProvider): Promise<IngestionResult> => {
       try {
         return await withTimeout(
           runIngestion(provider, repository, cache), PROVIDER_TIMEOUT_MS, provider.name);
@@ -194,14 +194,17 @@ export async function runAllIngestion(
           message: `Provider failed; serving last stored data. ${message}`
         };
       }
-    })
-  );
-  return settled.map((result, index) => result.status === "fulfilled"
-    ? result.value
-    : {
-        provider: providers[index]?.name ?? "unknown", status: "FAILED" as const,
-        recordsProcessed: 0, message: "Provider failed; serving last stored data."
-      });
+  };
+  const results: IngestionResult[] = [];
+  // Cap concurrency at 3 so parallel ingestion cannot exhaust the
+  // Supabase session pooler while still preventing provider starvation.
+  const workers = Array.from({ length: Math.min(3, queue.length) }, async () => {
+    for (let provider = queue.shift(); provider; provider = queue.shift()) {
+      results.push(await runOne(provider));
+    }
+  });
+  await Promise.allSettled(workers);
+  return results;
 }
 
 export async function ingestionStatus(knownProviders: string[] = []): Promise<Array<{
