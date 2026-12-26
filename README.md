@@ -139,7 +139,10 @@ only, not financial advice, no profit promise, no entry/SL/TP is fabricated.
 ## Ads, SEO, revenue readiness
 
 - AdSlot components (header, desktop sidebar, in-feed, mobile) via
-  `VITE_ADS_ENABLED`, `VITE_ADSENSE_CLIENT_ID`, `VITE_ADSENSE_SLOT_*`; reserved
+  `VITE_ADS_ENABLED`, `VITE_ADSENSE_CLIENT_ID`, `VITE_ADSENSE_SLOT_*` — read
+  at runtime from `/config.js` (public values only), so on Vercel/container
+  deployments set them as Production env vars and redeploy; no client rebuild
+  or Docker build args needed. Reserved
   space (no layout shift), no popups/accidental-click placement, no script when
   disabled or before cookie consent. `ads.txt` ships as a placeholder to replace
   with your publisher ID. **AdSense approval and earnings are not guaranteed**;
@@ -160,7 +163,12 @@ tier to start, domain ~US$10–15/yr, AdSense free to apply. BLS/BEA keys are fr
 
 1. Create a Supabase project; run `supabase link --project-ref <ref>` then
    `supabase db push`; run `supabase/seed.sql` in the SQL editor.
-2. In Supabase Auth settings set Site URL + redirect URLs to your domain.
+2. In Supabase Auth settings (Authentication → URL Configuration) set Site URL
+   to your live domain (e.g. `https://fxnewsignal.vercel.app`) and add
+   Redirect URL `https://fxnewsignal.vercel.app/**`. Without this, email
+   confirmation links redirect to the default `http://localhost:3000` and fail.
+   The app also passes `emailRedirectTo` on sign-up/resend and shows hash-link
+   errors on `/auth` with a resend option.
 3. Create a Cloudinary account; note cloud name/API key/secret (server env only).
 4. Register free BLS and BEA API keys (optional but recommended).
 5. Push this repo to GitHub; create a Render **Web Service** (Docker runtime).

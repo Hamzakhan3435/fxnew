@@ -20,6 +20,17 @@ export function AuthPage() {
   const [userEmail, setUserEmail] = useState<string | null>(null);
 
   useEffect(() => {
+    // Supabase confirmation/recovery links can land here with an error in
+    // the URL hash (e.g. expired link). Show it clearly instead of silently
+    // presenting a signed-out page.
+    if (window.location.hash.includes("error")) {
+      const params = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+      const description = params.get("error_description")?.replace(/\+/g, " ");
+      setMessage(description
+        ? `Email link problem: ${description}. Request a new confirmation email below, or sign in if your account is already confirmed.`
+        : "That email link is invalid or expired. Request a new confirmation email below, or sign in if your account is already confirmed.");
+      window.history.replaceState(null, "", window.location.pathname);
+    }
     if (!supabase) return;
     void supabase.auth.getSession().then(({ data }) => setUserEmail(data.session?.user.email ?? null));
     const { data } = supabase.auth.onAuthStateChange((_event, session) => {
@@ -44,7 +55,13 @@ export function AuthPage() {
     setMessage(null);
     const result = mode === "signin"
       ? await client.auth.signInWithPassword({ email, password })
-      : await client.auth.signUp({ email, password });
+      : await client.auth.signUp({
+          email, password,
+          // Confirmation links must return to this site, not the Supabase
+          // dashboard default (localhost). The origin must also be allowed
+          // in Supabase Authentication -> URL Configuration.
+          options: { emailRedirectTo: `${window.location.origin}/auth` }
+        });
     if (result.error) {
       setMessage(result.error.message);
     } else if (mode === "signup" && !result.data.session) {
@@ -83,6 +100,18 @@ export function AuthPage() {
           <button type="button" className="w-full text-sm underline"
             onClick={() => setMode(mode === "signin" ? "signup" : "signin")}>
             {mode === "signin" ? "Need an account? Create one" : "Already have an account? Sign in"}
+          </button>
+          <button type="button" className="w-full text-sm underline"
+            onClick={() => {
+              if (!email) { setMessage("Enter your email above first, then resend the confirmation email."); return; }
+              void client.auth.resend({
+                type: "signup", email,
+                options: { emailRedirectTo: `${window.location.origin}/auth` }
+              }).then(({ error }) => setMessage(error
+                ? error.message
+                : "Confirmation email sent again. Check your inbox (and spam folder)."));
+            }}>
+            Resend confirmation email
           </button>
         </form>
       )}

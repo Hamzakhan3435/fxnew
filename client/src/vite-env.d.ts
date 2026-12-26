@@ -19,5 +19,11 @@ interface ImportMeta {
 
 interface Window {
   adsbygoogle?: unknown[];
-  __MERIDIAN_CONFIG__?: { supabaseUrl?: string | null; supabaseAnonKey?: string | null };
+  __MERIDIAN_CONFIG__?: {
+    supabaseUrl?: string | null;
+    supabaseAnonKey?: string | null;
+    adsEnabled?: boolean;
+    adsenseClientId?: string | null;
+    adsenseSlots?: Partial<Record<"header" | "sidebar" | "infeed" | "mobile", string | null>>;
+  };
 }

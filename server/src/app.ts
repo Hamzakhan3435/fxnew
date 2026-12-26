@@ -140,7 +140,7 @@ async function currentUser(request: FastifyRequest): Promise<AuthUser | null> {
 }
 
 export async function buildApp() {
-  const app = Fastify({ logger: config.NODE_ENV !== "test" });
+  const app = Fastify({ logger: config.NODE_ENV !== "test", trustProxy: true });
   await app.register(helmet, { contentSecurityPolicy: false });
   await app.register(cors, { origin: config.CORS_ORIGIN.split(",").map((v) => v.trim()) });
   await app.register(rateLimit, { max: 300, timeWindow: "1 minute" });
@@ -159,7 +159,7 @@ export async function buildApp() {
   app.get("/api/v1/health", async (_request, reply) => {
     try {
       await pool.query("select 1");
-      const status = await ingestionStatus().catch(() => []);
+      const status = await ingestionStatus(providers.map((p) => p.name)).catch(() => []);
       return {
         status: "ok", database: "ok", timestamp: new Date().toISOString(),
         priceFeedConfigured, cloudinaryConfigured,
@@ -185,7 +185,18 @@ export async function buildApp() {
   // never included here.
   const publicConfig = () => ({
     supabaseUrl: config.SUPABASE_URL ?? null,
-    supabaseAnonKey: config.SUPABASE_ANON_KEY ?? null
+    supabaseAnonKey: config.SUPABASE_ANON_KEY ?? null,
+    // AdSense publisher/slot IDs are public by design (they appear in page
+    // source and ads.txt); serving them at runtime lets ads be enabled from
+    // host env vars without a client rebuild.
+    adsEnabled: config.VITE_ADS_ENABLED === "true",
+    adsenseClientId: config.VITE_ADSENSE_CLIENT_ID ?? null,
+    adsenseSlots: {
+      header: config.VITE_ADSENSE_SLOT_HEADER ?? null,
+      sidebar: config.VITE_ADSENSE_SLOT_SIDEBAR ?? null,
+      infeed: config.VITE_ADSENSE_SLOT_INFEED ?? null,
+      mobile: config.VITE_ADSENSE_SLOT_MOBILE ?? null
+    }
   });
   app.get("/api/v1/public-config", async (_request, reply) =>
     reply.header("cache-control", "no-store").send({ data: publicConfig() }));
@@ -274,30 +285,32 @@ export async function buildApp() {
     };
   });
 
+  type IndicatorRow = {
+    slug: string; name: string; currency_code: string; impact: string; unit: string;
+    frequency: string; related_pair: string; description: string; why_it_matters: string;
+    source_name: string; source_url: string;
+  };
+  const indicatorColumns = `slug, name, currency_code, impact, unit, frequency, related_pair,
+               description, why_it_matters, source_name, source_url`;
+  const toIndicatorDTO = (row: IndicatorRow): IndicatorDTO => ({
+    slug: row.slug, name: row.name, currency: row.currency_code as IndicatorDTO["currency"],
+    impact: row.impact as IndicatorDTO["impact"], unit: row.unit, frequency: row.frequency,
+    relatedPair: row.related_pair, description: row.description,
+    whyItMatters: row.why_it_matters, sourceName: row.source_name, sourceUrl: row.source_url
+  });
+
   app.get("/api/v1/indicators", async () => {
-    const rows = await query<{
-      slug: string; name: string; currency_code: string; impact: string; unit: string;
-      frequency: string; related_pair: string; description: string; why_it_matters: string;
-      source_name: string; source_url: string;
-    }>(`select slug, name, currency_code, impact, unit, frequency, related_pair,
-               description, why_it_matters, source_name, source_url
-        from public.indicators order by currency_code, name`);
-    const data: IndicatorDTO[] = rows.map((row) => ({
-      slug: row.slug, name: row.name, currency: row.currency_code as IndicatorDTO["currency"],
-      impact: row.impact as IndicatorDTO["impact"], unit: row.unit, frequency: row.frequency,
-      relatedPair: row.related_pair, description: row.description,
-      whyItMatters: row.why_it_matters, sourceName: row.source_name, sourceUrl: row.source_url
-    }));
-    return { data };
+    const rows = await query<IndicatorRow>(
+      `select ${indicatorColumns} from public.indicators order by currency_code, name`);
+    return { data: rows.map(toIndicatorDTO) };
   });
 
   app.get("/api/v1/indicators/:slug", async (request, reply) => {
     const { slug } = z.object({ slug: z.string().max(120) }).parse(request.params);
-    const all = await query<{ slug: string }>("select slug from public.indicators where slug = $1", [slug]);
-    if (!all.length) return fail(reply, 404, "NOT_FOUND", "Indicator not found");
-    const response = await app.inject({ method: "GET", url: "/api/v1/indicators" });
-    const list = (JSON.parse(response.body) as { data: IndicatorDTO[] }).data;
-    return { data: list.find((i) => i.slug === slug) };
+    const row = await queryOne<IndicatorRow>(
+      `select ${indicatorColumns} from public.indicators where slug = $1`, [slug]);
+    if (!row) return fail(reply, 404, "NOT_FOUND", "Indicator not found");
+    return { data: toIndicatorDTO(row) };
   });
 
 
@@ -739,11 +752,17 @@ export async function buildApp() {
   return app;
 }
 
+let ingestionInFlight = false;
 export function startScheduler(log: (message: string) => void): NodeJS.Timeout {
   const run = () => {
-    void runAllIngestion(providers, repository, cache).then((results) => {
-      for (const result of results) log(`Ingestion ${result.provider}: ${result.status} (${result.recordsProcessed})`);
-    });
+    if (ingestionInFlight) return;
+    ingestionInFlight = true;
+    void runAllIngestion(providers, repository, cache)
+      .then((results) => {
+        for (const result of results) log(`Ingestion ${result.provider}: ${result.status} (${result.recordsProcessed})`);
+      })
+      .catch((error: unknown) => log(`Ingestion run failed: ${error instanceof Error ? error.message : "unknown"}`))
+      .finally(() => { ingestionInFlight = false; });
   };
   const timer = setInterval(run, config.INGESTION_INTERVAL_MINUTES * 60 * 1000);
   timer.unref();

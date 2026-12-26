@@ -7,7 +7,9 @@ describe("public runtime config", () => {
     const json = await app.inject({ method: "GET", url: "/api/v1/public-config" });
     expect(json.statusCode).toBe(200);
     const body = JSON.parse(json.body) as { data: Record<string, unknown> };
-    expect(Object.keys(body.data).sort()).toEqual(["supabaseAnonKey", "supabaseUrl"]);
+    expect(Object.keys(body.data).sort()).toEqual([
+      "adsEnabled", "adsenseClientId", "adsenseSlots", "supabaseAnonKey", "supabaseUrl"
+    ]);
     const js = await app.inject({ method: "GET", url: "/config.js" });
     expect(js.statusCode).toBe(200);
     expect(js.body).toContain("window.__MERIDIAN_CONFIG__");

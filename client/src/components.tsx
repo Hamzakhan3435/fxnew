@@ -11,6 +11,12 @@ const SLOT_ENV: Record<AdPosition, string | undefined> = {
   mobile: import.meta.env.VITE_ADSENSE_SLOT_MOBILE
 };
 
+// Runtime public config (/config.js) wins over build-time VITE_* values so
+// ads can be enabled from host env vars + redeploy on container deployments
+// where Docker build args may not be passed. Publisher/slot IDs are public.
+const runtimeConfig = () =>
+  (typeof window !== "undefined" ? window.__MERIDIAN_CONFIG__ : undefined);
+
 const AD_HEIGHT: Record<AdPosition, string> = {
   header: "min-h-[90px]", sidebar: "min-h-[250px]", infeed: "min-h-[120px]", mobile: "min-h-[100px]"
 };
@@ -25,9 +31,10 @@ export function hasConsent(): boolean {
  * AdSense approval is required and not guaranteed.
  */
 export function AdSlot({ position, className = "" }: { position: AdPosition; className?: string }) {
-  const enabled = import.meta.env.VITE_ADS_ENABLED === "true";
-  const clientId = import.meta.env.VITE_ADSENSE_CLIENT_ID;
-  const slotId = SLOT_ENV[position];
+  const runtime = runtimeConfig();
+  const enabled = runtime?.adsEnabled ?? import.meta.env.VITE_ADS_ENABLED === "true";
+  const clientId = runtime?.adsenseClientId ?? import.meta.env.VITE_ADSENSE_CLIENT_ID;
+  const slotId = runtime?.adsenseSlots?.[position] ?? SLOT_ENV[position];
   const [consent, setConsent] = useState(hasConsent);
 
   useEffect(() => {

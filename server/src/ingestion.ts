@@ -157,19 +157,54 @@ export async function runIngestion(
   }
 }
 
+const PROVIDER_TIMEOUT_MS = 120_000;
+
+async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+      })
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export async function runAllIngestion(
   providers: EconomicDataProvider[],
   repository: IngestionRepository,
   cache?: TtlCache
 ): Promise<IngestionResult[]> {
-  const results: IngestionResult[] = [];
-  for (const provider of providers) {
-    results.push(await runIngestion(provider, repository, cache));
-  }
-  return results;
+  // Providers run in parallel: a slow or hanging source must not starve the
+  // others (news previously never loaded because it was last in a
+  // sequential queue behind a hanging provider).
+  const settled = await Promise.allSettled(
+    providers.map(async (provider) => {
+      try {
+        return await withTimeout(
+          runIngestion(provider, repository, cache), PROVIDER_TIMEOUT_MS, provider.name);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Unknown ingestion error";
+        await repository.log(provider.name, "FAILED", message, 0, new Date()).catch(() => undefined);
+        return {
+          provider: provider.name, status: "FAILED" as const, recordsProcessed: 0,
+          message: `Provider failed; serving last stored data. ${message}`
+        };
+      }
+    })
+  );
+  return settled.map((result, index) => result.status === "fulfilled"
+    ? result.value
+    : {
+        provider: providers[index]?.name ?? "unknown", status: "FAILED" as const,
+        recordsProcessed: 0, message: "Provider failed; serving last stored data."
+      });
 }
 
-export async function ingestionStatus(): Promise<Array<{
+export async function ingestionStatus(knownProviders: string[] = []): Promise<Array<{
   provider: string; status: string; finishedAt: string | null; stale: boolean; message: string;
 }>> {
   const rows = await query<{ provider: string; status: string; message: string; finished_at: Date | null }>(
@@ -177,7 +212,7 @@ export async function ingestionStatus(): Promise<Array<{
      from public.ingestion_logs order by provider, started_at desc`
   );
   const staleMs = config.STALE_AFTER_HOURS * 60 * 60 * 1000;
-  return rows.map((row) => ({
+  const byProvider = new Map(rows.map((row) => [row.provider, {
     provider: row.provider,
     status: row.status,
     message: row.message,
@@ -185,7 +220,18 @@ export async function ingestionStatus(): Promise<Array<{
     stale: row.status === "FAILED"
       || !row.finished_at
       || Date.now() - new Date(row.finished_at).getTime() > staleMs
-  }));
+  }]));
+  // Providers that have never completed a run are shown explicitly instead
+  // of silently missing from health/admin.
+  for (const name of knownProviders) {
+    if (!byProvider.has(name)) {
+      byProvider.set(name, {
+        provider: name, status: "NOT_RUN", finishedAt: null, stale: true,
+        message: "No completed ingestion run recorded yet"
+      });
+    }
+  }
+  return [...byProvider.values()].sort((a, b) => a.provider.localeCompare(b.provider));
 }
 
 export async function countEvents(): Promise<number> {

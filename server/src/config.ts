@@ -25,7 +25,16 @@ const schema = z.object({
   CACHE_TTL_SECONDS: z.coerce.number().int().min(0).default(60),
   PRICE_FEED_PROVIDER: optional,
   CLIENT_DIST_PATH: z.string().default("../client/dist"),
-  CRON_SECRET: optional
+  CRON_SECRET: optional,
+  // Public AdSense values (not secrets). Read at runtime so container
+  // deployments can enable ads from Vercel env vars + redeploy, without
+  // depending on VITE_* build args being passed to the Docker build.
+  VITE_ADS_ENABLED: optional,
+  VITE_ADSENSE_CLIENT_ID: optional,
+  VITE_ADSENSE_SLOT_HEADER: optional,
+  VITE_ADSENSE_SLOT_SIDEBAR: optional,
+  VITE_ADSENSE_SLOT_INFEED: optional,
+  VITE_ADSENSE_SLOT_MOBILE: optional
 });
 
 export type Config = z.infer<typeof schema>;

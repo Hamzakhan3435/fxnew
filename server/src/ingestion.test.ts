@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ProviderEvent, ProviderNews, ProviderObservation } from "@meridian/shared";
-import { runIngestion, type IngestionRepository } from "./ingestion.js";
+import { runAllIngestion, runIngestion, type IngestionRepository } from "./ingestion.js";
 
 class MemoryRepository implements IngestionRepository {
   events = new Map<string, ProviderEvent>();
@@ -64,5 +64,41 @@ describe("ingestion upsert", () => {
       { name: "down", fetchPayload: async () => { throw new Error("down"); } }, repository);
     expect(failed.status).toBe("FAILED");
     expect(repository.events.size).toBe(1);
+  });
+});
+
+describe("parallel ingestion", () => {
+  it("a hanging provider does not starve later providers (news regression)", async () => {
+    const repository = new MemoryRepository();
+    const hanging = {
+      name: "hanging",
+      fetchPayload: () => new Promise<never>(() => undefined)
+    };
+    const news = {
+      name: "official-news",
+      fetchPayload: async () => ({
+        events: [], observations: [],
+        news: [{
+          externalUid: "fed:1", title: "Headline", summary: "Summary", body: null,
+          sourceName: "Federal Reserve", sourceUrl: "https://www.federalreserve.gov/",
+          imageUrl: null, currencies: ["USD" as const],
+          publishedAt: "2026-12-26T00:00:00.000Z"
+        }]
+      })
+    };
+    // News must complete even though the first provider never returns;
+    // runAllIngestion itself would wait for the 120s timeout, so race it.
+    const all = runAllIngestion([hanging, news], repository);
+    const winner = await Promise.race([
+      all.then(() => "all"),
+      (async () => {
+        for (let i = 0; i < 100 && repository.news.size === 0; i++) {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        return repository.news.size > 0 ? "news-stored" : "timeout";
+      })()
+    ]);
+    expect(winner).toBe("news-stored");
+    expect(repository.news.size).toBe(1);
   });
 });

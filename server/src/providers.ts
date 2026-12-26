@@ -26,12 +26,17 @@ export async function fetchWithRetry(url: string, init: RequestInit, attempts = 
       const response = await fetch(url, {
         ...init,
         headers: { "user-agent": config.INGESTION_USER_AGENT, ...(init.headers ?? {}) },
-        signal: AbortSignal.timeout(30_000)
+        signal: AbortSignal.timeout(20_000)
       });
       if (response.ok) return response;
       lastError = new Error(`HTTP ${response.status} from ${new URL(url).hostname}`);
-      if (response.status < 500 && response.status !== 429) throw lastError;
+      // Non-retryable client errors fail fast instead of burning the retry budget.
+      if (response.status < 500 && response.status !== 429) {
+        (lastError as Error & { nonRetryable?: boolean }).nonRetryable = true;
+        throw lastError;
+      }
     } catch (error) {
+      if ((error as { nonRetryable?: boolean }).nonRetryable) throw error;
       lastError = error instanceof Error ? error : new Error(String(error));
       if (attempt === attempts) throw lastError;
     }
