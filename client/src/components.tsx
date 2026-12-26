@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Link, NavLink } from "react-router-dom";
+import { Link, NavLink, useLocation } from "react-router-dom";
 import type { Impact } from "@meridian/shared";
 
 export type AdPosition = "header" | "sidebar" | "infeed" | "mobile";
@@ -98,9 +98,9 @@ export function CookieConsent() {
         require a Google-certified consent management platform before personalised ads can run. See our{" "}
         <Link className="font-medium text-teal-700 underline dark:text-teal-300" to="/privacy">Privacy Policy</Link>.
       </p>
-      <div className="mt-3 flex gap-2">
-        <button onClick={() => choose("accepted")} className="rounded-lg bg-teal-700 px-4 py-2 text-sm font-medium text-white hover:bg-teal-800">Accept</button>
-        <button onClick={() => choose("rejected")} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium hover:bg-slate-100 dark:border-slate-600 dark:hover:bg-slate-800">Reject</button>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button onClick={() => choose("accepted")} className="min-h-11 flex-1 rounded-lg bg-teal-700 px-4 py-2 text-sm font-medium text-white hover:bg-teal-800 sm:flex-none">Accept</button>
+        <button onClick={() => choose("rejected")} className="min-h-11 flex-1 rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium hover:bg-slate-100 dark:border-slate-600 dark:hover:bg-slate-800 sm:flex-none">Reject</button>
       </div>
     </div>
   );
@@ -135,61 +135,78 @@ export function ErrorState({ message, onRetry }: { message: string; onRetry: () 
   return (
     <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-6 text-center dark:border-red-900 dark:bg-red-950">
       <p className="font-medium text-red-800 dark:text-red-200">{message}</p>
-      <button onClick={onRetry} className="mt-3 rounded-lg bg-red-700 px-4 py-2 text-sm font-medium text-white hover:bg-red-800">Retry</button>
+      <button onClick={onRetry} className="mt-3 min-h-11 rounded-lg bg-red-700 px-4 py-2 text-sm font-medium text-white hover:bg-red-800">Retry</button>
     </div>
   );
 }
 
 export function Layout({ children }: { children: ReactNode }) {
   const [dark, setDark] = useState(() => localStorage.getItem("meridian-theme") === "dark");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const location = useLocation();
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
     localStorage.setItem("meridian-theme", dark ? "dark" : "light");
   }, [dark]);
+  useEffect(() => { setMenuOpen(false); }, [location.pathname]);
 
   const navClass = ({ isActive }: { isActive: boolean }) =>
-    `rounded-lg px-3 py-2 text-sm font-medium ${isActive ? "bg-teal-700 text-white" : "hover:bg-slate-200 dark:hover:bg-slate-800"}`;
+    `flex min-h-11 items-center rounded-lg px-3 py-2 text-sm font-medium ${isActive ? "bg-teal-700 text-white" : "hover:bg-slate-200 dark:hover:bg-slate-800"}`;
+  const links = (
+    <>
+      <NavLink to="/" end className={navClass}>Calendar</NavLink>
+      <NavLink to="/news" className={navClass}>News</NavLink>
+      <NavLink to="/signals" className={navClass}>Signals</NavLink>
+      <NavLink to="/markets" className={navClass}>Markets</NavLink>
+      <NavLink to="/learn" className={navClass}>Learn</NavLink>
+      <NavLink to="/watchlist" className={navClass}>Watchlist</NavLink>
+      <NavLink to="/indicators" className={navClass}>Indicators</NavLink>
+      <NavLink to="/auth" className={navClass}>Sign in</NavLink>
+    </>
+  );
 
   return (
     <div className="flex min-h-screen flex-col">
       <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:bg-white focus:p-2">Skip to content</a>
       <header className="border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-3 px-4 py-3">
-          <Link to="/" className="flex items-center gap-2 text-lg font-bold">
-            <img src="/favicon.svg" alt="" className="h-8 w-8 rounded-lg" />
+        <div className="mx-auto flex max-w-7xl items-center gap-2 px-3 py-2 sm:gap-3 sm:px-4 sm:py-3">
+          <Link to="/" className="flex min-h-11 items-center gap-2 text-lg font-bold">
+            <img src="/favicon.svg" alt="" className="h-8 w-8 shrink-0 rounded-lg" />
             Meridian FX
           </Link>
-          <nav aria-label="Primary" className="ml-auto flex items-center gap-1">
-            <NavLink to="/" end className={navClass}>Calendar</NavLink>
-            <NavLink to="/news" className={navClass}>News</NavLink>
-            <NavLink to="/signals" className={navClass}>Signals</NavLink>
-            <NavLink to="/markets" className={navClass}>Markets</NavLink>
-            <NavLink to="/learn" className={navClass}>Learn</NavLink>
-            <NavLink to="/watchlist" className={navClass}>Watchlist</NavLink>
-            <NavLink to="/indicators" className={navClass}>Indicators</NavLink>
-            <NavLink to="/auth" className={navClass}>Sign in</NavLink>
-            <button onClick={() => setDark((v) => !v)} aria-label="Toggle dark theme"
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-600">
-              {dark ? "Light" : "Dark"}
-            </button>
-          </nav>
+          <nav aria-label="Primary" className="ml-auto hidden items-center gap-1 lg:flex">{links}</nav>
+          <button onClick={() => setDark((v) => !v)} aria-label="Toggle dark theme"
+            className="ml-auto min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm dark:border-slate-600 lg:ml-0">
+            {dark ? "Light" : "Dark"}
+          </button>
+          <button onClick={() => setMenuOpen((v) => !v)} aria-expanded={menuOpen}
+            aria-label={menuOpen ? "Close menu" : "Open menu"}
+            className="flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-slate-300 text-xl leading-none dark:border-slate-600 lg:hidden">
+            {menuOpen ? "✕" : "☰"}
+          </button>
         </div>
-        <div className="mx-auto max-w-7xl px-4 pb-3">
+        {menuOpen && (
+          <nav aria-label="Primary mobile"
+            className="grid grid-cols-2 gap-1 border-t border-slate-200 px-3 py-2 dark:border-slate-800 sm:grid-cols-4 lg:hidden">
+            {links}
+          </nav>
+        )}
+        <div className="mx-auto max-w-7xl px-3 pb-3 sm:px-4">
           <AdSlot position="header" />
         </div>
       </header>
-      <main id="main" className="mx-auto w-full max-w-7xl flex-1 px-4 py-6">{children}</main>
+      <main id="main" className="mx-auto w-full max-w-7xl flex-1 px-3 py-4 sm:px-4 sm:py-6">{children}</main>
       <footer className="border-t border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-        <div className="mx-auto max-w-7xl space-y-3 px-4 py-6 text-sm text-slate-600 dark:text-slate-400">
-          <nav aria-label="Footer" className="flex flex-wrap gap-x-4 gap-y-2">
-            <Link className="underline" to="/signals">Daily Signals</Link>
-            <Link className="underline" to="/markets">Market Overview</Link>
-            <Link className="underline" to="/learn">Learn</Link>
-            <Link className="underline" to="/about">About</Link>
-            <Link className="underline" to="/privacy">Privacy Policy</Link>
-            <Link className="underline" to="/terms">Terms</Link>
-            <Link className="underline" to="/contact">Contact</Link>
-            <Link className="underline" to="/disclaimer">Risk Disclaimer</Link>
+        <div className="mx-auto max-w-7xl space-y-3 px-3 py-6 text-sm text-slate-600 dark:text-slate-400 sm:px-4">
+          <nav aria-label="Footer" className="flex flex-wrap gap-x-4">
+            <Link className="flex min-h-11 items-center underline" to="/signals">Daily Signals</Link>
+            <Link className="flex min-h-11 items-center underline" to="/markets">Market Overview</Link>
+            <Link className="flex min-h-11 items-center underline" to="/learn">Learn</Link>
+            <Link className="flex min-h-11 items-center underline" to="/about">About</Link>
+            <Link className="flex min-h-11 items-center underline" to="/privacy">Privacy Policy</Link>
+            <Link className="flex min-h-11 items-center underline" to="/terms">Terms</Link>
+            <Link className="flex min-h-11 items-center underline" to="/contact">Contact</Link>
+            <Link className="flex min-h-11 items-center underline" to="/disclaimer">Risk Disclaimer</Link>
           </nav>
           <p>
             Trading foreign exchange carries a high level of risk and may not be suitable for all investors.

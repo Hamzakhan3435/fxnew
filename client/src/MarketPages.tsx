@@ -24,7 +24,7 @@ function BiasBadge({ bias, score }: { bias: SignalDTO["bias"]; score: number }) 
 function SignalCard({ signal }: { signal: SignalDTO }) {
   const chartData = signal.history.map((p) => ({ date: p.date.slice(5), value: p.value }));
   return (
-    <article className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+    <article className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 sm:p-5">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h2 className="text-lg font-bold">{signal.instrument}</h2>
@@ -32,7 +32,7 @@ function SignalCard({ signal }: { signal: SignalDTO }) {
         </div>
         <BiasBadge bias={signal.bias} score={signal.score} />
       </div>
-      <p className="mt-3 text-2xl font-bold">
+      <p className="mt-3 break-words text-xl font-bold sm:text-2xl">
         {signal.lastValue}
         <span className="ml-2 text-sm font-medium text-slate-500 dark:text-slate-400">
           reference rate · {signal.lastDate} · 1d {fmt(signal.change1dPct, "%")} · 5d {fmt(signal.change5dPct, "%")}
@@ -91,7 +91,7 @@ export function SignalsPage() {
         {query.data && query.data.data.length === 0 && (
           <EmptyState message="Signals are unavailable right now because the official reference-rate sources could not be reached. We never invent values — please check back later." />
         )}
-        <div className="grid gap-5 lg:grid-cols-2">
+        <div className="grid gap-5 md:grid-cols-2">
           {(query.data?.data ?? []).map((signal, index) => (
             <div key={signal.instrument} className="contents">
               <SignalCard signal={signal} />
@@ -100,7 +100,7 @@ export function SignalsPage() {
           ))}
         </div>
         {query.data && (
-          <article className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+          <article className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 sm:p-5">
             <h2 className="text-lg font-bold">Methodology (exact rule)</h2>
             <ul className="mt-2 list-disc space-y-1 pl-5 text-sm leading-6 text-slate-700 dark:text-slate-300">
               <li>Trend: last reference close vs 10-session average (±25) and vs 20-session average (±25); 10 vs 20 average (±15).</li>
@@ -140,7 +140,7 @@ export function MarketsPage() {
         </p>
       </div>
 
-      <article className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+      <article className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 sm:p-5">
         <h2 className="text-lg font-bold">Currency strength (5 fixings, vs EUR)</h2>
         {signals.isLoading && <LoadingState label="Loading currency strength" />}
         {signals.isError && <ErrorState message={signals.error.message} onRetry={() => void signals.refetch()} />}
@@ -148,8 +148,8 @@ export function MarketsPage() {
         <ul className="mt-4 space-y-2">
           {strength.map((row) => (
             <li key={row.currency} className="flex items-center gap-3 text-sm">
-              <span className="w-12 font-bold">{row.currency}</span>
-              <span className="relative h-5 flex-1 rounded bg-slate-100 dark:bg-slate-800">
+              <span className="w-10 shrink-0 font-bold">{row.currency}</span>
+              <span className="relative h-5 min-w-0 flex-1 rounded bg-slate-100 dark:bg-slate-800">
                 {row.changePct !== null && (
                   <span
                     className={`absolute top-0 h-5 rounded ${row.changePct >= 0 ? "left-1/2 bg-emerald-500" : "right-1/2 bg-red-500"}`}
@@ -157,7 +157,7 @@ export function MarketsPage() {
                   />
                 )}
               </span>
-              <span className="w-24 text-right font-semibold">{fmt(row.changePct, "%")}</span>
+              <span className="w-20 shrink-0 text-right font-semibold">{fmt(row.changePct, "%")}</span>
             </li>
           ))}
         </ul>
@@ -169,12 +169,12 @@ export function MarketsPage() {
 
       <AdSlot position="infeed" />
 
-      <article className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+      <article className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 sm:p-5">
         <h2 className="text-lg font-bold">Central bank policy rates</h2>
         {rates.isLoading && <LoadingState label="Loading policy rates" />}
         {rates.isError && <ErrorState message={rates.error.message} onRetry={() => void rates.refetch()} />}
         <div className="mt-4 overflow-x-auto">
-          <table className="w-full text-left text-sm">
+          <table className="w-full min-w-[560px] text-left text-sm">
             <thead>
               <tr className="border-b border-slate-200 dark:border-slate-700">
                 <th className="py-2 pr-4">Currency</th><th className="py-2 pr-4">Rate</th>
@@ -204,7 +204,7 @@ export function MarketsPage() {
         </p>
       </article>
 
-      <article className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+      <article className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 sm:p-5">
         <h2 className="text-lg font-bold">Order flow &amp; crypto (BTC)</h2>
         <p className="mt-2 text-sm leading-6 text-slate-700 dark:text-slate-300">
           We checked the free public APIs for BTC order-book and trade-flow data (Kraken, Binance,
@@ -275,7 +275,7 @@ export function LearnPage() {
       </div>
       {GUIDES.map((guide, index) => (
         <div key={guide.title} className="contents">
-          <article className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+          <article className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 sm:p-5">
             <h2 className="text-lg font-bold">{guide.title}</h2>
             {guide.body.map((paragraph) => (
               <p key={paragraph.slice(0, 40)} className="mt-2 text-sm leading-6 text-slate-700 dark:text-slate-300">{paragraph}</p>
@@ -284,7 +284,7 @@ export function LearnPage() {
           {index === 1 && <AdSlot position="infeed" />}
         </div>
       ))}
-      <article className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+      <article className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 sm:p-5">
         <h2 className="text-lg font-bold">Frequently asked questions</h2>
         <dl className="mt-3 space-y-4 text-sm leading-6">
           <div>

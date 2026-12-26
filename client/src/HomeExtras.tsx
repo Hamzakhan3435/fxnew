@@ -98,7 +98,7 @@ export function Globe({ size = 190 }: { size?: number }) {
       height={size}
       role="img"
       aria-label={`Globe marking the currency centres: ${HUBS.map((h) => `${h.code} ${h.city}`).join(", ")}`}
-      className="shrink-0 rounded-full bg-white/10"
+      className="h-auto w-[150px] shrink-0 rounded-full bg-white/10 sm:w-[190px]"
     />
   );
 }
@@ -106,10 +106,10 @@ export function Globe({ size = 190 }: { size?: number }) {
 export function Hero() {
   return (
     <section aria-label="About Meridian FX"
-      className="flex flex-wrap items-center gap-5 rounded-3xl bg-gradient-to-br from-teal-950 via-teal-800 to-cyan-900 p-6 text-white shadow-lg sm:p-8">
-      <div className="min-w-[240px] flex-1">
-        <h1 className="text-3xl font-bold tracking-tight">Meridian FX</h1>
-        <p className="mt-2 max-w-xl text-sm leading-6 text-teal-50/95">
+      className="flex flex-col items-center gap-5 rounded-3xl bg-gradient-to-br from-teal-950 via-teal-800 to-cyan-900 p-5 text-center text-white shadow-lg sm:p-8 md:flex-row md:text-left">
+      <div className="min-w-0 flex-1">
+        <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Meridian FX</h1>
+        <p className="mx-auto mt-2 max-w-xl text-sm leading-6 text-teal-50/95 md:mx-0">
           Forex economic calendar and market news from official sources — BLS, Eurostat,
           the ECB and central-bank releases. Real values only: forecast shows "—" until a
           licensed consensus or a clearly labelled admin entry exists.
@@ -140,10 +140,10 @@ export function StatsBar() {
   ];
   return (
     <section aria-label="Coverage" className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-      {stats.map(([value, label]) => (
+      {stats.map(([value, label], index) => (
         <div key={label}
-          className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-          <p className="text-2xl font-bold tabular-nums">{value}</p>
+          className={`${index === stats.length - 1 ? "col-span-2 sm:col-span-1 " : ""}rounded-2xl border border-slate-200 bg-white p-3 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-4`}>
+          <p className="text-xl font-bold tabular-nums sm:text-2xl">{value}</p>
           <p className="mt-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
             {label}
           </p>
@@ -282,7 +282,7 @@ export function IndicatorCharts() {
         Latest official observations stored by ingestion. An empty chart means the source
         has not supplied data yet — values are never invented.
       </p>
-      <div className="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {CHARTS.map((chart) => (
           <IndicatorChart key={chart.slug} slug={chart.slug} color={chart.color} kind={chart.kind} />
         ))}
@@ -296,7 +296,7 @@ export function SignalsTeaser() {
   const query = useQuery({ queryKey: ["signals"], queryFn: api.signals, staleTime: 30 * 60_000 });
   const top = (query.data?.data ?? []).slice(0, 5);
   return (
-    <section aria-label="Daily signals" className="mt-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+    <section aria-label="Daily signals" className="mt-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-5">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-lg font-bold">Daily signals — educational bias</h2>
         <Link className="text-sm font-medium text-teal-700 underline dark:text-teal-300" to="/signals">
@@ -314,7 +314,7 @@ export function SignalsTeaser() {
         <ul className="mt-3 flex flex-wrap gap-2">
           {top.map((signal) => (
             <li key={signal.instrument}
-              className={`rounded-full px-3 py-1 text-sm font-semibold ${
+              className={`rounded-full px-3 py-2 text-sm font-semibold ${
                 signal.bias === "BULLISH"
                   ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200"
                   : signal.bias === "BEARISH"

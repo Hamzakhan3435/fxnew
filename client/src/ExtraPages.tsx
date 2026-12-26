@@ -7,7 +7,7 @@ import { supabase, supabaseConfigured } from "./supabase";
 import { EmptyState, ErrorState, ImpactBadge, LoadingState } from "./components";
 import { formatDateTime, usePageTitle } from "./utils";
 
-const inputClass = "mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-600 dark:bg-slate-800";
+const inputClass = "mt-1 min-h-11 w-full rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-600 dark:bg-slate-800";
 const labelClass = "block text-sm font-medium";
 
 export function AuthPage() {
@@ -41,7 +41,7 @@ export function AuthPage() {
 
   if (!supabaseConfigured || !supabase) {
     return (
-      <section className="mx-auto max-w-md rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+      <section className="mx-auto max-w-md rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 sm:p-6">
         <h1 className="text-xl font-bold">Sign in unavailable</h1>
         <p className="mt-2 text-sm">Supabase Auth is not configured for this deployment yet
           (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY).</p>
@@ -72,12 +72,12 @@ export function AuthPage() {
   };
 
   return (
-    <section className="mx-auto max-w-md rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+    <section className="mx-auto max-w-md rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 sm:p-6">
       <h1 className="text-xl font-bold">{mode === "signin" ? "Sign in" : "Create account"}</h1>
       {userEmail ? (
         <div className="mt-4 space-y-3 text-sm">
           <p>Signed in as <strong>{userEmail}</strong>.</p>
-          <button className="rounded-lg border border-slate-300 px-4 py-2 dark:border-slate-600"
+          <button className="min-h-11 rounded-lg border border-slate-300 px-4 py-2 dark:border-slate-600"
             onClick={() => void client.auth.signOut()}>
             Sign out
           </button>
@@ -94,14 +94,14 @@ export function AuthPage() {
               autoComplete={mode === "signin" ? "current-password" : "new-password"} />
           </label>
           {message && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{message}</p>}
-          <button className="w-full rounded-lg bg-teal-700 px-4 py-2 font-medium text-white hover:bg-teal-800">
+          <button className="min-h-11 w-full rounded-lg bg-teal-700 px-4 py-2 font-medium text-white hover:bg-teal-800">
             {mode === "signin" ? "Sign in" : "Create account"}
           </button>
-          <button type="button" className="w-full text-sm underline"
+          <button type="button" className="min-h-11 w-full text-sm underline"
             onClick={() => setMode(mode === "signin" ? "signup" : "signin")}>
             {mode === "signin" ? "Need an account? Create one" : "Already have an account? Sign in"}
           </button>
-          <button type="button" className="w-full text-sm underline"
+          <button type="button" className="min-h-11 w-full text-sm underline"
             onClick={() => {
               if (!email) { setMessage("Enter your email above first, then resend the confirmation email."); return; }
               void client.auth.resend({
@@ -131,9 +131,9 @@ export function IndicatorsPage() {
       <div className="mt-5">
         {query.isLoading && <LoadingState label="Loading indicators" />}
         {query.isError && <ErrorState message={query.error.message} onRetry={() => void query.refetch()} />}
-        <ul className="grid gap-4 md:grid-cols-2">
+        <ul className="grid gap-4 sm:grid-cols-2">
           {(query.data?.data ?? []).map((indicator) => (
-            <li key={indicator.slug} className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <li key={indicator.slug} className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 sm:p-5">
               <p className="text-sm font-semibold">{indicator.currency} · <ImpactBadge impact={indicator.impact} /></p>
               <h2 className="mt-1 font-bold">
                 <Link className="underline-offset-2 hover:underline" to={`/indicators/${indicator.slug}`}>
@@ -159,7 +159,7 @@ export function IndicatorPage() {
   const indicator = query.data?.data;
   if (!indicator) return <EmptyState message="Indicator not found." />;
   return (
-    <article className="mx-auto max-w-3xl rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+    <article className="mx-auto max-w-3xl rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 sm:p-6">
       <p className="text-sm font-semibold">{indicator.currency} · <ImpactBadge impact={indicator.impact} />
         {" "}· {indicator.frequency}{indicator.relatedPair ? ` · ${indicator.relatedPair}` : ""}</p>
       <h1 className="mt-2 text-2xl font-bold">{indicator.name}</h1>
@@ -192,7 +192,7 @@ export function EventPage() {
   const event = query.data?.data;
   if (!event) return <EmptyState message="Event not found." />;
   return (
-    <article className="mx-auto max-w-3xl rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+    <article className="mx-auto max-w-3xl rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 sm:p-6">
       <p className="text-sm font-semibold">{event.currency} · <ImpactBadge impact={event.impact} /></p>
       <h1 className="mt-2 text-2xl font-bold">{event.title}</h1>
       <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">{formatDateTime(event.scheduledAt, "UTC-5")}</p>
@@ -346,13 +346,13 @@ export function AdminPage() {
   if (me.isLoading) return <LoadingState label="Checking admin access" />;
   if (me.isError || me.data?.data.role !== "admin") {
     return (
-      <section className="mx-auto max-w-md rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+      <section className="mx-auto max-w-md rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 sm:p-6">
         <h1 className="text-xl font-bold">Admin access required</h1>
         <p className="mt-2 text-sm">
           Sign in with an admin account. Admins are granted server-side via
           app_metadata role or the profiles table — never from the browser.
         </p>
-        <Link className="mt-4 inline-block underline" to="/auth">Go to sign in</Link>
+        <Link className="mt-4 inline-flex min-h-11 items-center underline" to="/auth">Go to sign in</Link>
       </section>
     );
   }
@@ -372,14 +372,14 @@ export function AdminPage() {
           Add or correct events, forecasts and original news. Manual forecasts are labeled as such.
         </p>
         <button onClick={() => refresh.mutate()} disabled={refresh.isPending}
-          className="mt-4 rounded-lg bg-teal-700 px-4 py-2 text-sm font-medium text-white hover:bg-teal-800 disabled:opacity-50">
+          className="mt-4 min-h-11 rounded-lg bg-teal-700 px-4 py-2 text-sm font-medium text-white hover:bg-teal-800 disabled:opacity-50">
           Refresh official data now
         </button>
         {notice && <p role="status" className="mt-3 rounded-lg bg-slate-100 px-3 py-2 text-sm dark:bg-slate-800">{notice}</p>}
       </div>
 
 
-      <section aria-label="Dashboard" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <section aria-label="Dashboard" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {([
           [recentEvents.data ? String(recentEvents.data.pagination.total) : "—", "Calendar events"],
           [recentNews.data ? String(recentNews.data.pagination.total) : "—", "News items"],
@@ -393,7 +393,7 @@ export function AdminPage() {
         ))}
       </section>
 
-      <section aria-label="Data providers" className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+      <section aria-label="Data providers" className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-5">
         <h2 className="font-bold">Official data providers</h2>
         {recentEvents.isLoading && <LoadingState label="Loading provider status" />}
         <ul className="mt-3 divide-y divide-slate-100 text-sm dark:divide-slate-800">
@@ -417,10 +417,10 @@ export function AdminPage() {
         </ul>
       </section>
 
-      <form className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"
+      <form className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 sm:p-5"
         onSubmit={(e) => { e.preventDefault(); createEvent.mutate(); }}>
         <h2 className="font-bold">{editingEventId ? "Edit event" : "Add / correct event"}</h2>
-        <div className="mt-4 grid gap-4 md:grid-cols-2">
+        <div className="mt-4 grid gap-4 sm:grid-cols-2">
           <label className={labelClass}>Indicator
             <select value={eventForm.indicatorSlug} onChange={setEvent("indicatorSlug")} className={inputClass}>
               <option value="">— none —</option>
@@ -469,18 +469,18 @@ export function AdminPage() {
           </label>
         </div>
         <button disabled={createEvent.isPending}
-          className="mt-4 rounded-lg bg-teal-700 px-4 py-2 text-sm font-medium text-white hover:bg-teal-800 disabled:opacity-50">
+          className="mt-4 min-h-11 rounded-lg bg-teal-700 px-4 py-2 text-sm font-medium text-white hover:bg-teal-800 disabled:opacity-50">
           {editingEventId ? "Update event" : "Save event"}
         </button>
         {editingEventId && (
           <button type="button" onClick={() => setEditingEventId(null)}
-            className="ml-3 rounded-lg border border-slate-300 px-4 py-2 text-sm dark:border-slate-600">
+            className="ml-3 min-h-11 rounded-lg border border-slate-300 px-4 py-2 text-sm dark:border-slate-600">
             Cancel edit
           </button>
         )}
       </form>
 
-      <form className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"
+      <form className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 sm:p-5"
         onSubmit={(e) => { e.preventDefault(); createNews.mutate(); }}>
         <h2 className="font-bold">Publish original news</h2>
         <div className="mt-4 grid gap-4">
@@ -493,7 +493,7 @@ export function AdminPage() {
           <label className={labelClass}>Body (original writing only)
             <textarea value={newsForm.body} onChange={setNews("body")} className={inputClass} rows={6} />
           </label>
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="grid gap-4 sm:grid-cols-2">
             <label className={labelClass}>Source name
               <input required value={newsForm.sourceName} onChange={setNews("sourceName")} className={inputClass} />
             </label>
@@ -520,12 +520,12 @@ export function AdminPage() {
           {image && <img src={image.url} alt="" className="max-h-48 rounded-lg object-cover" />}
         </div>
         <button disabled={createNews.isPending}
-          className="mt-4 rounded-lg bg-teal-700 px-4 py-2 text-sm font-medium text-white hover:bg-teal-800 disabled:opacity-50">
+          className="mt-4 min-h-11 rounded-lg bg-teal-700 px-4 py-2 text-sm font-medium text-white hover:bg-teal-800 disabled:opacity-50">
           Save news
         </button>
       </form>
 
-      <section aria-label="Recent events" className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+      <section aria-label="Recent events" className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-5">
         <h2 className="font-bold">Recent events</h2>
         {recentEvents.isLoading && <LoadingState label="Loading events" />}
         {recentEvents.data && recentEvents.data.data.length === 0 && (
@@ -576,7 +576,7 @@ export function AdminPage() {
         </div>
       </section>
 
-      <section aria-label="Recent news" className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+      <section aria-label="Recent news" className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-5">
         <h2 className="font-bold">Recent news</h2>
         {recentNews.isLoading && <LoadingState label="Loading news" />}
         {recentNews.data && recentNews.data.data.length === 0 && (
