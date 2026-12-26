@@ -1,0 +1,68 @@
+import { describe, expect, it } from "vitest";
+import type { ProviderEvent, ProviderNews, ProviderObservation } from "@meridian/shared";
+import { runIngestion, type IngestionRepository } from "./ingestion.js";
+
+class MemoryRepository implements IngestionRepository {
+  events = new Map<string, ProviderEvent>();
+  observations = new Map<string, ProviderObservation>();
+  news = new Map<string, ProviderNews>();
+  logs: string[] = [];
+  async upsertEvent(event: ProviderEvent): Promise<void> {
+    const existing = this.events.get(event.externalUid);
+    this.events.set(event.externalUid, {
+      ...event,
+      forecast: existing?.forecast ?? event.forecast,
+      forecastSource: existing?.forecastSource ?? event.forecastSource
+    });
+  }
+  async upsertObservation(o: ProviderObservation): Promise<void> {
+    this.observations.set(`${o.indicatorSlug}:${o.period}`, o);
+  }
+  async upsertNews(item: ProviderNews): Promise<void> { this.news.set(item.externalUid, item); }
+  async refreshActuals(): Promise<void> { /* covered by SQL in production */ }
+  async log(_p: string, status: "SUCCESS" | "FAILED" | "SKIPPED"): Promise<void> {
+    this.logs.push(status);
+  }
+}
+
+const payload = {
+  events: [{
+    externalUid: "bls-ics:1", indicatorSlug: "us-cpi-mm", title: "Consumer Price Index m/m",
+    currency: "USD" as const, impact: "HIGH" as const,
+    scheduledAt: "2027-01-13T13:30:00.000Z", referencePeriod: "2026-12",
+    actual: null, forecast: null, forecastSource: null, previous: null,
+    unit: "%", sourceName: "BLS", sourceUrl: null
+  }],
+  observations: [{
+    indicatorSlug: "us-cpi-mm", period: "2026-11", periodStart: "2026-11-01",
+    value: 0.3, sourceName: "BLS", sourceUrl: null
+  }],
+  news: []
+};
+
+describe("ingestion upsert", () => {
+  it("is idempotent and preserves admin-entered forecasts", async () => {
+    const repository = new MemoryRepository();
+    const provider = { name: "test", fetchPayload: async () => payload };
+    await runIngestion(provider, repository);
+    const stored = repository.events.get("bls-ics:1");
+    if (stored) { stored.forecast = 0.2; stored.forecastSource = "Manual forecast (admin)"; }
+    await runIngestion(provider, repository);
+    expect(repository.events.size).toBe(1);
+    expect(repository.observations.size).toBe(1);
+    expect(repository.events.get("bls-ics:1")?.forecast).toBe(0.2);
+    expect(repository.logs).toEqual(["SUCCESS", "SUCCESS"]);
+  });
+
+  it("logs SKIPPED for unconfigured providers and FAILED without losing data", async () => {
+    const repository = new MemoryRepository();
+    const skipped = await runIngestion(
+      { name: "bea", fetchPayload: async () => null }, repository);
+    expect(skipped.status).toBe("SKIPPED");
+    await runIngestion({ name: "test", fetchPayload: async () => payload }, repository);
+    const failed = await runIngestion(
+      { name: "down", fetchPayload: async () => { throw new Error("down"); } }, repository);
+    expect(failed.status).toBe("FAILED");
+    expect(repository.events.size).toBe(1);
+  });
+});

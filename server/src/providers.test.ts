@@ -1,0 +1,158 @@
+import { describe, expect, it } from "vitest";
+import {
+  beaObservations, blsObservations, bocObservations, eurostatObservations,
+  extractZipCsv, parseBisPolicyRatesCsv, parseBlsIcs, parseBoeCsv, parseEcbCsv, parseRss
+} from "./providers.js";
+
+// Fixtures only — never shipped as production data.
+describe("official source parsers", () => {
+  it("parses BLS iCalendar releases with Eastern times and reference periods", () => {
+    const ics = [
+      "BEGIN:VCALENDAR",
+      "BEGIN:VEVENT",
+      "UID:cpi-2026-12",
+      "DTSTART;TZID=America/New_York:20261210T083000",
+      "SUMMARY:Consumer Price Index for November 2026",
+      "END:VEVENT",
+      "BEGIN:VEVENT",
+      "UID:empsit-2026-12",
+      "DTSTART;TZID=America/New_York:20261204T083000",
+      "SUMMARY:Employment Situation for November 2026",
+      "END:VEVENT",
+      "END:VCALENDAR"
+    ].join("\r\n");
+    const events = parseBlsIcs(ics);
+    expect(events).toHaveLength(3); // CPI + payrolls + unemployment twin
+    expect(events[0].scheduledAt).toBe("2026-12-10T13:30:00.000Z"); // 08:30 EST
+    expect(events[0].referencePeriod).toBe("2026-11");
+    expect(events[0].forecast).toBeNull();
+  });
+
+  it("derives CPI m/m, payroll change and unemployment from BLS series", () => {
+    const observations = blsObservations([
+      { seriesID: "CUSR0000SA0", data: [
+        { year: "2026", period: "M10", value: "100" },
+        { year: "2026", period: "M11", value: "100.3" }
+      ]},
+      { seriesID: "CES0000000001", data: [
+        { year: "2026", period: "M10", value: "159000" },
+        { year: "2026", period: "M11", value: "159180" }
+      ]},
+      { seriesID: "LNS14000000", data: [
+        { year: "2026", period: "M11", value: "4.2" }
+      ]}
+    ]);
+    expect(observations.find((o) => o.indicatorSlug === "us-cpi-mm")?.value).toBeCloseTo(0.3);
+    expect(observations.find((o) => o.indicatorSlug === "us-nonfarm-payrolls")?.value).toBe(180);
+    expect(observations.find((o) => o.indicatorSlug === "us-unemployment-rate")?.value).toBe(4.2);
+  });
+
+  it("decodes Eurostat JSON-stat time dimension", () => {
+    const observations = eurostatObservations({
+      value: { "0": 6.5, "1": 6.4 },
+      id: ["freq", "geo", "time"],
+      size: [1, 1, 2],
+      dimension: { time: { category: { index: { "2026-10": 0, "2026-11": 1 } } } }
+    }, "eu-unemployment-rate", "Eurostat", "https://ec.europa.eu/eurostat/");
+    expect(observations.map((o) => o.value)).toEqual([6.5, 6.4]);
+    expect(observations[1].periodStart).toBe("2026-11-01");
+  });
+
+  it("parses ECB SDMX-CSV including quoted commas", () => {
+    const csv = 'KEY,TIME_PERIOD,OBS_VALUE,TITLE\nFM.B.U2.EUR.4F.KR.DFR.LEV,2026-06-11,2,"Rate, level"';
+    const observations = parseEcbCsv(csv, "eu-deposit-facility-rate");
+    expect(observations).toHaveLength(1);
+    expect(observations[0].value).toBe(2);
+  });
+
+  it("maps BEA table rows by line number", () => {
+    const observations = beaObservations([
+      { LineNumber: "1", LineDescription: "Real GDP", TimePeriod: "2026Q3", DataValue: "2.8" },
+      { LineNumber: "2", LineDescription: "Other", TimePeriod: "2026Q3", DataValue: "9.9" }
+    ], "us-gdp-qq", "1");
+    expect(observations).toHaveLength(1);
+    expect(observations[0].period).toBe("2026-Q3");
+    expect(observations[0].periodStart).toBe("2026-07-01");
+  });
+
+  it("collapses BoE daily Bank Rate to rate changes", () => {
+    const csv = "DATE,IUDBEDR\n02 Nov 2026,3.75\n04 Nov 2026,3.75\n05 Nov 2026,4\n06 Nov 2026,4";
+    const observations = parseBoeCsv(csv);
+    expect(observations.map((o) => [o.period, o.value])).toEqual([
+      ["2026-11-02", 3.75], ["2026-11-05", 4]
+    ]);
+    expect(observations[0].indicatorSlug).toBe("gb-bank-rate");
+  });
+
+  it("collapses Bank of Canada Valet policy rate to rate changes", () => {
+    const observations = bocObservations([
+      { d: "2026-12-23", V39079: { v: "2.75" } },
+      { d: "2026-10-01", V39079: { v: "3" } },
+      { d: "2026-10-02", V39079: { v: "3" } }
+    ]);
+    expect(observations.map((o) => [o.period, o.value])).toEqual([
+      ["2026-10-01", 3], ["2026-12-23", 2.75]
+    ]);
+    expect(observations[0].indicatorSlug).toBe("ca-policy-rate");
+  });
+
+  it("collapses BIS daily policy rates to changes for JP/AU/NZ/CH, ignoring junk", () => {
+    const header = "FREQ,Frequency,REF_AREA,Reference area,SOURCE_REF,2026-12-18,2026-12-19,2026-12-20,2026-12-21";
+    const csv = [
+      header,
+      "D,Daily,JP,Japan,Bank of Japan,1.25,1.25,1.25,1.5",
+      "D,Daily,AU,Australia,Reserve Bank of Australia,4.85,,NaN,4.85",
+      "D,Daily,NZ,New Zealand,Reserve Bank of New Zealand,3,NaN,3,3",
+      "D,Daily,CH,Switzerland,Swiss National Bank,0,0,0,0",
+      "M,Monthly,JP,Japan,Bank of Japan,9,9,9,9",
+      "D,Daily,XX,Nowhere,Nowhere,9,9,9,9",
+      "junk row"
+    ].join("\n");
+    const observations = parseBisPolicyRatesCsv(csv, "2026-12-01");
+    const bySlug = (slug: string) => observations
+      .filter((o) => o.indicatorSlug === slug).map((o) => [o.period, o.value]);
+    expect(bySlug("jp-policy-rate")).toEqual([["2026-12-18", 1.25], ["2026-12-21", 1.5]]);
+    expect(bySlug("au-cash-rate")).toEqual([["2026-12-18", 4.85]]);
+    expect(bySlug("nz-ocr")).toEqual([["2026-12-18", 3]]);
+    expect(bySlug("ch-policy-rate")).toEqual([["2026-12-18", 0]]);
+    expect(observations[0].sourceName).toContain("Bank for International Settlements");
+    expect(observations[0].sourceName).toContain("Bank of Japan");
+    // Columns before `since` are excluded entirely.
+    expect(parseBisPolicyRatesCsv(csv, "2026-12-21")
+      .filter((o) => o.indicatorSlug === "jp-policy-rate")
+      .map((o) => [o.period, o.value])).toEqual([["2026-12-21", 1.5]]);
+  });
+
+  it("extracts the CSV entry from a stored ZIP archive", () => {
+    const name = Buffer.from("WS_CBPOL_csv_col.csv");
+    const data = Buffer.from("FREQ,REF_AREA\nD,JP\n");
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(name.length, 26);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt32LE(data.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(name.length, 28);
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(1, 8);
+    eocd.writeUInt16LE(1, 10);
+    eocd.writeUInt32LE(central.length + name.length, 12);
+    eocd.writeUInt32LE(local.length + name.length + data.length, 16);
+    const archive = Buffer.concat([local, name, data, central, name, eocd]);
+    expect(extractZipCsv(archive)).toBe(data.toString());
+    expect(() => extractZipCsv(Buffer.from("not a zip"))).toThrow();
+  });
+
+  it("parses official RSS headlines with source links only", () => {
+    const xml = `<rss><channel><item><title><![CDATA[Federal Reserve issues FOMC statement]]></title>
+      <link>https://www.federalreserve.gov/example.htm</link>
+      <description>Statement</description><pubDate>Wed, 09 Dec 2026 19:00:00 GMT</pubDate></item></channel></rss>`;
+    const news = parseRss(xml, "Federal Reserve", "USD");
+    expect(news).toHaveLength(1);
+    expect(news[0].sourceUrl).toContain("federalreserve.gov");
+  });
+});

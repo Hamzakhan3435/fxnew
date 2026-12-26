@@ -1,0 +1,641 @@
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
+import cors from "@fastify/cors";
+import helmet from "@fastify/helmet";
+import rateLimit from "@fastify/rate-limit";
+import fastifyStatic from "@fastify/static";
+import { z } from "zod";
+import {
+  currencySchema, filterEvents, impactSchema, sessionSchema,
+  type AlertPreferenceDTO, type EventDTO, type IndicatorDTO, type NewsDTO
+} from "@meridian/shared";
+import { cloudinaryConfigured, config, priceFeedConfigured } from "./config.js";
+import { pool, query, queryOne } from "./db.js";
+import { TtlCache } from "./cache.js";
+import { bearerToken, ensureProfile, isAdmin, verifyToken, type AuthUser } from "./auth.js";
+import { allProviders } from "./providers.js";
+import { PgIngestionRepository, ingestionStatus, runAllIngestion } from "./ingestion.js";
+import { signUpload } from "./cloudinary.js";
+
+export const cache = new TtlCache(config.CACHE_TTL_SECONDS * 1000);
+export const repository = new PgIngestionRepository();
+export const providers = allProviders();
+
+const multi = <T extends z.ZodTypeAny>(schema: T) =>
+  z.union([schema, z.array(schema), z.string()]).optional().transform((value) => {
+    if (value === undefined) return [] as z.infer<T>[];
+    const raw = Array.isArray(value)
+      ? value.flatMap((v: unknown) => String(v).split(","))
+      : String(value).split(",");
+    return raw.map((v: string) => v.trim()).filter(Boolean)
+      .map((v: string) => schema.parse(v)) as z.infer<T>[];
+  });
+
+const eventsQuerySchema = z.object({
+  currency: multi(currencySchema),
+  impact: multi(impactSchema),
+  from: z.string().datetime().optional(),
+  to: z.string().datetime().optional(),
+  session: sessionSchema.optional(),
+  search: z.string().max(100).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(200).default(100)
+});
+
+const adminEventSchema = z.object({
+  indicatorSlug: z.string().max(120).nullable().optional(),
+  title: z.string().min(1).max(300),
+  currency: currencySchema,
+  impact: impactSchema,
+  scheduledAt: z.string().datetime(),
+  referencePeriod: z.string().max(50).nullable().optional(),
+  actual: z.number().finite().nullable().optional(),
+  forecast: z.number().finite().nullable().optional(),
+  forecastSource: z.string().max(200).nullable().optional(),
+  previous: z.number().finite().nullable().optional(),
+  unit: z.string().max(30).default(""),
+  sourceName: z.string().min(1).max(200),
+  sourceUrl: z.string().url().nullable().optional()
+});
+
+const adminNewsSchema = z.object({
+  title: z.string().min(1).max(500),
+  summary: z.string().max(2000).default(""),
+  body: z.string().max(50000).default(""),
+  sourceName: z.string().min(1).max(200),
+  sourceUrl: z.string().url().nullable().optional(),
+  imageUrl: z.string().url().nullable().optional(),
+  cloudinaryPublicId: z.string().max(300).nullable().optional(),
+  currencies: z.array(currencySchema).max(9).default([]),
+  status: z.enum(["draft", "published"]).default("published"),
+  publishedAt: z.string().datetime()
+});
+
+const alertBodySchema = z.object({
+  enabled: z.boolean(),
+  minutesBefore: z.number().int().min(1).max(1440),
+  impacts: z.array(impactSchema).max(3),
+  currencies: z.array(currencySchema).max(9)
+});
+
+function fail(reply: FastifyReply, status: number, code: string, message: string, details?: unknown) {
+  return reply.code(status).send({ error: { code, message, ...(details ? { details } : {}) } });
+}
+
+interface EventRow {
+  id: string; title: string; description: string | null; currency_code: string;
+  impact: string; scheduled_at: Date; reference_period: string | null;
+  actual: string | null; forecast: string | null; forecast_source: string | null;
+  previous: string | null; unit: string; related_pair: string | null;
+  price_reaction_pips: string | null; status: string; source_name: string;
+  source_url: string | null; indicator_slug: string | null;
+}
+
+const EVENT_SELECT = `
+  select e.id, e.title, i.description, e.currency_code, e.impact, e.scheduled_at,
+         e.reference_period, e.actual, e.forecast, e.forecast_source, e.previous,
+         e.unit, i.related_pair, e.price_reaction_pips, e.status, e.source_name,
+         e.source_url, i.slug as indicator_slug
+  from public.events e
+  left join public.indicators i on i.id = e.indicator_id`;
+
+const num = (value: string | null): number | null => (value === null ? null : Number(value));
+
+function toEventDTO(row: EventRow): EventDTO {
+  return {
+    id: row.id, title: row.title, description: row.description ?? "",
+    currency: row.currency_code as EventDTO["currency"],
+    impact: row.impact as EventDTO["impact"],
+    scheduledAt: new Date(row.scheduled_at).toISOString(),
+    referencePeriod: row.reference_period,
+    actual: num(row.actual), forecast: num(row.forecast),
+    forecastSource: row.forecast_source, previous: num(row.previous),
+    unit: row.unit, relatedPair: row.related_pair ?? "",
+    // Reaction pips are only exposed when a licensed price feed is configured.
+    priceReactionPips: priceFeedConfigured ? num(row.price_reaction_pips) : null,
+    status: row.status as EventDTO["status"],
+    sourceName: row.source_name, sourceUrl: row.source_url,
+    indicatorSlug: row.indicator_slug
+  };
+}
+
+interface NewsRow {
+  id: string; title: string; summary: string; body: string; source_name: string;
+  source_url: string | null; image_url: string | null; currencies: string[];
+  published_at: Date;
+}
+
+function toNewsDTO(row: NewsRow): NewsDTO {
+  return {
+    id: row.id, title: row.title, summary: row.summary, body: row.body,
+    sourceName: row.source_name, sourceUrl: row.source_url, imageUrl: row.image_url,
+    currencies: row.currencies, publishedAt: new Date(row.published_at).toISOString()
+  };
+}
+
+async function currentUser(request: FastifyRequest): Promise<AuthUser | null> {
+  return verifyToken(bearerToken(request.headers.authorization));
+}
+
+export async function buildApp() {
+  const app = Fastify({ logger: config.NODE_ENV !== "test" });
+  await app.register(helmet, { contentSecurityPolicy: false });
+  await app.register(cors, { origin: config.CORS_ORIGIN.split(",").map((v) => v.trim()) });
+  await app.register(rateLimit, { max: 300, timeWindow: "1 minute" });
+
+  app.setErrorHandler((error, _request, reply) => {
+    const maybeZod = error as { name?: string; issues?: unknown };
+    if (error instanceof z.ZodError || (maybeZod.name === "ZodError" && Array.isArray(maybeZod.issues))) {
+      return fail(reply, 400, "VALIDATION_ERROR", "Invalid request parameters", maybeZod.issues);
+    }
+    const status = (error as { statusCode?: number }).statusCode ?? 500;
+    app.log.error(error);
+    return fail(reply, status, status === 429 ? "RATE_LIMITED" : "INTERNAL_ERROR",
+      status === 500 ? "Internal server error" : error.message);
+  });
+
+  app.get("/api/v1/health", async (_request, reply) => {
+    try {
+      await pool.query("select 1");
+      const status = await ingestionStatus().catch(() => []);
+      return {
+        status: "ok", database: "ok", timestamp: new Date().toISOString(),
+        priceFeedConfigured, cloudinaryConfigured,
+        ingestion: status,
+        stale: status.some((s) => s.stale)
+      };
+    } catch {
+      return fail(reply, 503, "DATABASE_UNAVAILABLE", "Database is unavailable");
+    }
+  });
+
+  app.get("/api/v1/events", async (request) => {
+    const queryParams = eventsQuerySchema.parse(request.query);
+    const cacheKey = `events:${JSON.stringify(queryParams)}`;
+    const cached = cache.get<object>(cacheKey);
+    if (cached) return cached;
+    const conditions: string[] = ["e.status <> 'cancelled'"];
+    const params: unknown[] = [];
+    const add = (condition: string, value: unknown) => {
+      params.push(value);
+      conditions.push(condition.replace("?", `$${params.length}`));
+    };
+    if (queryParams.currency.length) add("e.currency_code = any(?)", queryParams.currency);
+    if (queryParams.impact.length) add("e.impact = any(?)", queryParams.impact);
+    if (queryParams.from) add("e.scheduled_at >= ?", queryParams.from);
+    if (queryParams.to) add("e.scheduled_at <= ?", queryParams.to);
+    if (queryParams.search) add("e.title ilike ?", `%${queryParams.search}%`);
+    const rows = await query<EventRow>(
+      `${EVENT_SELECT} where ${conditions.join(" and ")} order by e.scheduled_at asc limit 2000`,
+      params
+    );
+    const filtered = filterEvents(rows.map(toEventDTO), {
+      currencies: queryParams.currency, impacts: queryParams.impact,
+      from: queryParams.from, to: queryParams.to,
+      session: queryParams.session, search: queryParams.search
+    });
+    const total = filtered.length;
+    const start = (queryParams.page - 1) * queryParams.pageSize;
+    const ingestion = await ingestionStatus().catch(() => []);
+    const result = {
+      data: filtered.slice(start, start + queryParams.pageSize),
+      pagination: {
+        page: queryParams.page, pageSize: queryParams.pageSize, total,
+        totalPages: Math.max(1, Math.ceil(total / queryParams.pageSize))
+      },
+      ingestion,
+      stale: ingestion.some((s) => s.stale)
+    };
+    cache.set(cacheKey, result);
+    return result;
+  });
+
+  app.get("/api/v1/events/:id", async (request, reply) => {
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+    const row = await queryOne<EventRow>(`${EVENT_SELECT} where e.id = $1`, [id]);
+    if (!row) return fail(reply, 404, "NOT_FOUND", "Event not found");
+    return { data: toEventDTO(row) };
+  });
+
+  app.get("/api/v1/events/:id/history", async (request, reply) => {
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+    const event = await queryOne<{ indicator_id: string | null; related_pair: string | null }>(
+      `select e.indicator_id, i.related_pair from public.events e
+       left join public.indicators i on i.id = e.indicator_id where e.id = $1`, [id]
+    );
+    if (!event) return fail(reply, 404, "NOT_FOUND", "Event not found");
+    if (!event.indicator_id) return { data: [], relatedPair: "", priceFeedConfigured };
+    const observations = await query<{ period: string; period_start: string; value: string }>(
+      `select period, period_start::text as period_start, value from public.indicator_observations
+       where indicator_id = $1 order by period_start asc limit 120`,
+      [event.indicator_id]
+    );
+    const forecasts = await query<{ reference_period: string; forecast: string | null; price_reaction_pips: string | null }>(
+      `select reference_period, forecast, price_reaction_pips from public.events
+       where indicator_id = $1 and reference_period is not null`,
+      [event.indicator_id]
+    );
+    const byPeriod = new Map(forecasts.map((f) => [f.reference_period, f]));
+    return {
+      data: observations.map((o) => ({
+        period: o.period,
+        periodStart: String(o.period_start).slice(0, 10),
+        value: Number(o.value),
+        forecast: num(byPeriod.get(o.period)?.forecast ?? null),
+        priceReactionPips: priceFeedConfigured
+          ? num(byPeriod.get(o.period)?.price_reaction_pips ?? null) : null
+      })),
+      relatedPair: event.related_pair ?? "",
+      priceFeedConfigured
+    };
+  });
+
+  app.get("/api/v1/indicators", async () => {
+    const rows = await query<{
+      slug: string; name: string; currency_code: string; impact: string; unit: string;
+      frequency: string; related_pair: string; description: string; why_it_matters: string;
+      source_name: string; source_url: string;
+    }>(`select slug, name, currency_code, impact, unit, frequency, related_pair,
+               description, why_it_matters, source_name, source_url
+        from public.indicators order by currency_code, name`);
+    const data: IndicatorDTO[] = rows.map((row) => ({
+      slug: row.slug, name: row.name, currency: row.currency_code as IndicatorDTO["currency"],
+      impact: row.impact as IndicatorDTO["impact"], unit: row.unit, frequency: row.frequency,
+      relatedPair: row.related_pair, description: row.description,
+      whyItMatters: row.why_it_matters, sourceName: row.source_name, sourceUrl: row.source_url
+    }));
+    return { data };
+  });
+
+  app.get("/api/v1/indicators/:slug", async (request, reply) => {
+    const { slug } = z.object({ slug: z.string().max(120) }).parse(request.params);
+    const all = await query<{ slug: string }>("select slug from public.indicators where slug = $1", [slug]);
+    if (!all.length) return fail(reply, 404, "NOT_FOUND", "Indicator not found");
+    const response = await app.inject({ method: "GET", url: "/api/v1/indicators" });
+    const list = (JSON.parse(response.body) as { data: IndicatorDTO[] }).data;
+    return { data: list.find((i) => i.slug === slug) };
+  });
+
+
+  app.get("/api/v1/indicators/:slug/history", async (request, reply) => {
+    const { slug } = z.object({ slug: z.string().max(120) }).parse(request.params);
+    const indicator = await queryOne<{
+      slug: string; name: string; currency_code: string; unit: string; source_name: string;
+    }>("select slug, name, currency_code, unit, source_name from public.indicators where slug = $1", [slug]);
+    if (!indicator) return fail(reply, 404, "NOT_FOUND", "Indicator not found");
+    const rows = await query<{ period: string; period_start: string; value: string }>(
+      `select o.period, o.period_start::text as period_start, o.value::text as value
+       from public.indicator_observations o
+       join public.indicators i on i.id = o.indicator_id
+       where i.slug = $1 order by o.period_start asc limit 240`, [slug]);
+    return {
+      data: rows.map((row) => ({
+        period: row.period, periodStart: String(row.period_start).slice(0, 10),
+        value: Number(row.value), forecast: null, priceReactionPips: null
+      })),
+      indicator: {
+        slug: indicator.slug, name: indicator.name,
+        currency: indicator.currency_code, unit: indicator.unit,
+        sourceName: indicator.source_name
+      }
+    };
+  });
+
+  app.get("/api/v1/news", async (request) => {
+    const queryParams = z.object({
+      currency: currencySchema.optional(),
+      page: z.coerce.number().int().min(1).default(1),
+      pageSize: z.coerce.number().int().min(1).max(100).default(20)
+    }).parse(request.query);
+    const where = queryParams.currency
+      ? "where status = 'published' and $1 = any(currencies)" : "where status = 'published'";
+    const params = queryParams.currency ? [queryParams.currency] : [];
+    const rows = await query<NewsRow>(
+      `select id, title, summary, body, source_name, source_url, image_url, currencies, published_at
+       from public.news_items ${where} order by published_at desc limit $${params.length + 1} offset $${params.length + 2}`,
+      [...params, queryParams.pageSize, (queryParams.page - 1) * queryParams.pageSize]
+    );
+    const count = await queryOne<{ count: string }>(
+      `select count(*)::text as count from public.news_items ${where}`, params
+    );
+    return {
+      data: rows.map(toNewsDTO),
+      pagination: { page: queryParams.page, pageSize: queryParams.pageSize, total: Number(count?.count ?? 0) }
+    };
+  });
+
+  // ---------------------------------------------------------- Authenticated
+  app.get("/api/v1/me", async (request, reply) => {
+    const user = await currentUser(request);
+    if (!user) return fail(reply, 401, "UNAUTHORIZED", "Sign in required");
+    await ensureProfile(user).catch(() => undefined);
+    return { data: user };
+  });
+
+  app.get("/api/v1/watchlist", async (request, reply) => {
+    const user = await currentUser(request);
+    if (!user) return fail(reply, 401, "UNAUTHORIZED", "Sign in required");
+    const rows = await query<EventRow>(
+      `${EVENT_SELECT} join public.watchlist_items w on w.event_id = e.id
+       where w.user_id = $1 order by e.scheduled_at asc`, [user.id]
+    );
+    return { data: rows.map(toEventDTO) };
+  });
+
+  app.post("/api/v1/watchlist", async (request, reply) => {
+    const user = await currentUser(request);
+    if (!user) return fail(reply, 401, "UNAUTHORIZED", "Sign in required");
+    const body = z.object({ eventId: z.string().uuid() }).parse(request.body);
+    const event = await queryOne("select id from public.events where id = $1", [body.eventId]);
+    if (!event) return fail(reply, 404, "NOT_FOUND", "Event not found");
+    await query(
+      "insert into public.watchlist_items (user_id, event_id) values ($1, $2) on conflict do nothing",
+      [user.id, body.eventId]
+    );
+    return reply.code(201).send({ data: body });
+  });
+
+  app.delete("/api/v1/watchlist", async (request, reply) => {
+    const user = await currentUser(request);
+    if (!user) return fail(reply, 401, "UNAUTHORIZED", "Sign in required");
+    const body = z.object({ eventId: z.string().uuid() }).parse(request.body);
+    await query("delete from public.watchlist_items where user_id = $1 and event_id = $2",
+      [user.id, body.eventId]);
+    return reply.code(204).send();
+  });
+
+  app.get("/api/v1/alerts", async (request, reply) => {
+    const user = await currentUser(request);
+    if (!user) return fail(reply, 401, "UNAUTHORIZED", "Sign in required");
+    const row = await queryOne<{ enabled: boolean; minutes_before: number; impacts: string[]; currencies: string[] }>(
+      "select enabled, minutes_before, impacts, currencies from public.alert_preferences where user_id = $1",
+      [user.id]
+    );
+    const data: AlertPreferenceDTO = row
+      ? {
+          enabled: row.enabled, minutesBefore: row.minutes_before,
+          impacts: row.impacts as AlertPreferenceDTO["impacts"],
+          currencies: row.currencies as AlertPreferenceDTO["currencies"]
+        }
+      : { enabled: false, minutesBefore: 15, impacts: ["HIGH"], currencies: [] };
+    return { data };
+  });
+
+  app.put("/api/v1/alerts", async (request, reply) => {
+    const user = await currentUser(request);
+    if (!user) return fail(reply, 401, "UNAUTHORIZED", "Sign in required");
+    const body = alertBodySchema.parse(request.body);
+    await query(
+      `insert into public.alert_preferences (user_id, enabled, minutes_before, impacts, currencies, updated_at)
+       values ($1, $2, $3, $4, $5, now())
+       on conflict (user_id) do update set enabled = excluded.enabled,
+         minutes_before = excluded.minutes_before, impacts = excluded.impacts,
+         currencies = excluded.currencies, updated_at = now()`,
+      [user.id, body.enabled, body.minutesBefore, body.impacts, body.currencies]
+    );
+    return { data: body };
+  });
+
+  // ------------------------------------------------------------------ Admin
+  async function requireAdmin(request: FastifyRequest, reply: FastifyReply): Promise<AuthUser | null> {
+    const user = await currentUser(request);
+    if (!user) {
+      fail(reply, 401, "UNAUTHORIZED", "Sign in required");
+      return null;
+    }
+    if (!isAdmin(user)) {
+      fail(reply, 403, "FORBIDDEN", "Admin role required");
+      return null;
+    }
+    return user;
+  }
+
+  app.post("/api/v1/admin/events", async (request, reply) => {
+    const user = await requireAdmin(request, reply);
+    if (!user) return reply;
+    const body = adminEventSchema.parse(request.body);
+    const row = await queryOne<{ id: string }>(
+      `insert into public.events
+         (external_uid, indicator_id, title, currency_code, impact, scheduled_at,
+          reference_period, actual, forecast, forecast_source, previous, unit,
+          status, source_name, source_url, created_by)
+       values ('manual:' || gen_random_uuid()::text,
+               (select id from public.indicators where slug = $1),
+               $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
+               case when $7::numeric is not null then 'released' else 'scheduled' end,
+               $12, $13, $14)
+       returning id`,
+      [body.indicatorSlug ?? null, body.title, body.currency, body.impact, body.scheduledAt,
+       body.referencePeriod ?? null, body.actual ?? null, body.forecast ?? null,
+       body.forecastSource ?? (body.forecast != null ? "Manual forecast (admin)" : null),
+       body.previous ?? null, body.unit, body.sourceName, body.sourceUrl ?? null, user.id]
+    );
+    cache.clear();
+    return reply.code(201).send({ data: { id: row?.id } });
+  });
+
+  app.put("/api/v1/admin/events/:id", async (request, reply) => {
+    const user = await requireAdmin(request, reply);
+    if (!user) return reply;
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+    const body = adminEventSchema.parse(request.body);
+    const row = await queryOne<{ id: string }>(
+      `update public.events set
+         indicator_id = (select id from public.indicators where slug = $2),
+         title = $3, currency_code = $4, impact = $5, scheduled_at = $6,
+         reference_period = $7, actual = $8, forecast = $9,
+         forecast_source = $10, previous = $11, unit = $12,
+         status = case when $8::numeric is not null then 'released' else 'scheduled' end,
+         source_name = $13, source_url = $14
+       where id = $1 returning id`,
+      [id, body.indicatorSlug ?? null, body.title, body.currency, body.impact, body.scheduledAt,
+       body.referencePeriod ?? null, body.actual ?? null, body.forecast ?? null,
+       body.forecastSource ?? (body.forecast != null ? "Manual forecast (admin)" : null),
+       body.previous ?? null, body.unit, body.sourceName, body.sourceUrl ?? null]
+    );
+    if (!row) return fail(reply, 404, "NOT_FOUND", "Event not found");
+    cache.clear();
+    return { data: { id: row.id } };
+  });
+
+  app.delete("/api/v1/admin/events/:id", async (request, reply) => {
+    const user = await requireAdmin(request, reply);
+    if (!user) return reply;
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+    await query("delete from public.events where id = $1", [id]);
+    cache.clear();
+    return reply.code(204).send();
+  });
+
+  app.post("/api/v1/admin/news", async (request, reply) => {
+    const user = await requireAdmin(request, reply);
+    if (!user) return reply;
+    const body = adminNewsSchema.parse(request.body);
+    const row = await queryOne<{ id: string }>(
+      `insert into public.news_items
+         (external_uid, title, summary, body, source_name, source_url, image_url,
+          cloudinary_public_id, currencies, status, published_at, created_by)
+       values ('manual:' || gen_random_uuid()::text, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+       returning id`,
+      [body.title, body.summary, body.body, body.sourceName, body.sourceUrl ?? null,
+       body.imageUrl ?? null, body.cloudinaryPublicId ?? null, body.currencies,
+       body.status, body.publishedAt, user.id]
+    );
+    cache.clear();
+    return reply.code(201).send({ data: { id: row?.id } });
+  });
+
+  app.put("/api/v1/admin/news/:id", async (request, reply) => {
+    const user = await requireAdmin(request, reply);
+    if (!user) return reply;
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+    const body = adminNewsSchema.parse(request.body);
+    const row = await queryOne<{ id: string }>(
+      `update public.news_items set title = $2, summary = $3, body = $4, source_name = $5,
+         source_url = $6, image_url = $7, cloudinary_public_id = $8, currencies = $9,
+         status = $10, published_at = $11
+       where id = $1 returning id`,
+      [id, body.title, body.summary, body.body, body.sourceName, body.sourceUrl ?? null,
+       body.imageUrl ?? null, body.cloudinaryPublicId ?? null, body.currencies,
+       body.status, body.publishedAt]
+    );
+    if (!row) return fail(reply, 404, "NOT_FOUND", "News item not found");
+    cache.clear();
+    return { data: { id: row.id } };
+  });
+
+  app.delete("/api/v1/admin/news/:id", async (request, reply) => {
+    const user = await requireAdmin(request, reply);
+    if (!user) return reply;
+    const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+    await query("delete from public.news_items where id = $1", [id]);
+    cache.clear();
+    return reply.code(204).send();
+  });
+
+  app.post("/api/v1/admin/uploads/sign", async (request, reply) => {
+    const user = await requireAdmin(request, reply);
+    if (!user) return reply;
+    if (!cloudinaryConfigured) {
+      return fail(reply, 503, "NOT_CONFIGURED", "Cloudinary is not configured on the server");
+    }
+    const body = z.object({
+      contentType: z.string().max(100),
+      sizeBytes: z.number().int().positive()
+    }).parse(request.body);
+    try {
+      return { data: signUpload(body) };
+    } catch (error) {
+      return fail(reply, 400, "VALIDATION_ERROR", error instanceof Error ? error.message : "Invalid upload");
+    }
+  });
+
+  app.post("/api/v1/admin/refresh", {
+    config: { rateLimit: { max: 5, timeWindow: "1 minute" } }
+  }, async (request, reply) => {
+    const user = await requireAdmin(request, reply);
+    if (!user) return reply;
+    const results = await runAllIngestion(providers, repository, cache);
+    return { data: results };
+  });
+
+  // ------------------------------------------------------- SEO / static app
+  const clientDist = resolve(process.cwd(), config.CLIENT_DIST_PATH);
+  const indexHtmlPath = resolve(clientDist, "index.html");
+  const escapeHtml = (text: string) => text
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+
+  app.get("/sitemap.xml", async (_request, reply) => {
+    const base = config.SITE_URL.replace(/\/$/, "");
+    const urls = ["/", "/news", "/indicators", "/about", "/privacy", "/terms", "/contact", "/disclaimer"];
+    const indicators = await query<{ slug: string }>("select slug from public.indicators").catch(() => []);
+    const events = await query<{ id: string }>(
+      "select id from public.events where status <> 'cancelled' order by scheduled_at desc limit 500"
+    ).catch(() => []);
+    for (const i of indicators) urls.push(`/indicators/${i.slug}`);
+    for (const e of events) urls.push(`/events/${e.id}`);
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n`
+      + urls.map((u) => `  <url><loc>${base}${u}</loc></url>`).join("\n")
+      + "\n</urlset>\n";
+    return reply.type("application/xml").send(xml);
+  });
+
+  if (existsSync(clientDist)) {
+    await app.register(fastifyStatic, { root: clientDist, wildcard: false, index: false });
+
+    const renderShell = (title: string, description: string, bodyHtml: string, jsonLd?: object) => {
+      let html = readFileSync(indexHtmlPath, "utf8");
+      html = html.replace(/<title>[\s\S]*?<\/title>/, `<title>${escapeHtml(title)}</title>`);
+      html = html.replace(
+        /<meta name="description" content="[^"]*" \/>/,
+        `<meta name="description" content="${escapeHtml(description)}" />`
+      );
+      const head = `<meta property="og:title" content="${escapeHtml(title)}" />`
+        + `<meta property="og:description" content="${escapeHtml(description)}" />`
+        + (jsonLd ? `<script type="application/ld+json">${JSON.stringify(jsonLd)}</script>` : "");
+      html = html.replace("</head>", `${head}</head>`);
+      html = html.replace('<div id="root"></div>', `<div id="root"></div><noscript>${bodyHtml}</noscript>`);
+      return html;
+    };
+
+    // Server-rendered (prerendered shell + content) indexable event pages.
+    app.get("/events/:id", async (request, reply) => {
+      const { id } = z.object({ id: z.string().uuid() }).parse(request.params);
+      const row = await queryOne<EventRow>(`${EVENT_SELECT} where e.id = $1`, [id]).catch(() => null);
+      if (!row) return reply.type("text/html").send(renderShell(
+        "Event not found — Meridian FX", "This economic event could not be found.",
+        "<h1>Event not found</h1>"));
+      const event = toEventDTO(row);
+      const title = `${event.currency} ${event.title} — Meridian FX`;
+      const description = `${event.title} (${event.currency}, ${event.impact.toLowerCase()} impact) `
+        + `scheduled ${event.scheduledAt}. Actual, forecast and previous values with source attribution.`;
+      const body = `<h1>${escapeHtml(event.currency)} ${escapeHtml(event.title)}</h1>`
+        + `<p>${escapeHtml(event.description)}</p>`
+        + `<p>Scheduled (UTC): ${escapeHtml(event.scheduledAt)}</p>`
+        + `<p>Actual: ${event.actual ?? "—"} · Forecast: ${event.forecast ?? "—"} · Previous: ${event.previous ?? "—"}</p>`
+        + `<p>Source: ${escapeHtml(event.sourceName)}</p>`;
+      return reply.type("text/html").send(renderShell(title, description, body, {
+        "@context": "https://schema.org", "@type": "Event", name: event.title,
+        startDate: event.scheduledAt
+      }));
+    });
+
+    app.get("/indicators/:slug", async (request, reply) => {
+      const { slug } = z.object({ slug: z.string().max(120) }).parse(request.params);
+      const row = await queryOne<{
+        name: string; currency_code: string; description: string; why_it_matters: string; source_name: string;
+      }>("select name, currency_code, description, why_it_matters, source_name from public.indicators where slug = $1",
+        [slug]).catch(() => null);
+      if (!row) return reply.type("text/html").send(renderShell(
+        "Indicator not found — Meridian FX", "This indicator could not be found.",
+        "<h1>Indicator not found</h1>"));
+      const title = `${row.currency_code} ${row.name} — Meridian FX`;
+      const body = `<h1>${escapeHtml(row.currency_code)} ${escapeHtml(row.name)}</h1>`
+        + `<p>${escapeHtml(row.description)}</p><p>${escapeHtml(row.why_it_matters)}</p>`
+        + `<p>Source: ${escapeHtml(row.source_name)}</p>`;
+      return reply.type("text/html").send(renderShell(title, row.description, body));
+    });
+
+    app.get("/*", async (request, reply) => {
+      if (request.url.startsWith("/api/")) return fail(reply, 404, "NOT_FOUND", "Route not found");
+      return reply.type("text/html").send(readFileSync(indexHtmlPath, "utf8"));
+    });
+  } else {
+    app.setNotFoundHandler((_request, reply) => fail(reply, 404, "NOT_FOUND", "Route not found"));
+  }
+
+  return app;
+}
+
+export function startScheduler(log: (message: string) => void): NodeJS.Timeout {
+  const run = () => {
+    void runAllIngestion(providers, repository, cache).then((results) => {
+      for (const result of results) log(`Ingestion ${result.provider}: ${result.status} (${result.recordsProcessed})`);
+    });
+  };
+  const timer = setInterval(run, config.INGESTION_INTERVAL_MINUTES * 60 * 1000);
+  timer.unref();
+  return timer;
+}

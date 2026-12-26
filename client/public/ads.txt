@@ -1,0 +1,2 @@
+# Replace the publisher ID below with your own Google AdSense publisher ID after approval.
+# Format: google.com, pub-0000000000000000, DIRECT, f08c47fec0942fa0

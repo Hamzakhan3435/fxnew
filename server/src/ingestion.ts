@@ -1,0 +1,194 @@
+import {
+  providerPayloadSchema,
+  type ProviderEvent,
+  type ProviderNews,
+  type ProviderObservation,
+  type ProviderPayload
+} from "@meridian/shared";
+import { query, queryOne } from "./db.js";
+import { config } from "./config.js";
+import type { EconomicDataProvider } from "./providers.js";
+import type { TtlCache } from "./cache.js";
+
+export interface IngestionRepository {
+  upsertEvent(event: ProviderEvent): Promise<void>;
+  upsertObservation(observation: ProviderObservation): Promise<void>;
+  upsertNews(item: ProviderNews): Promise<void>;
+  refreshActuals(): Promise<void>;
+  log(provider: string, status: "SUCCESS" | "FAILED" | "SKIPPED", message: string, records: number, startedAt: Date): Promise<void>;
+}
+
+export class PgIngestionRepository implements IngestionRepository {
+  async upsertEvent(event: ProviderEvent): Promise<void> {
+    await query(
+      `insert into public.events
+         (external_uid, indicator_id, title, currency_code, impact, scheduled_at,
+          reference_period, actual, forecast, forecast_source, previous, unit,
+          status, source_name, source_url)
+       values ($1, (select id from public.indicators where slug = $2), $3, $4, $5, $6,
+               $7, $8, $9, $10, $11, $12,
+               case when $6::timestamptz <= now() and $8::numeric is not null then 'released' else 'scheduled' end,
+               $13, $14)
+       on conflict (external_uid) do update set
+         title = excluded.title,
+         scheduled_at = excluded.scheduled_at,
+         reference_period = coalesce(excluded.reference_period, public.events.reference_period),
+         actual = coalesce(excluded.actual, public.events.actual),
+         -- never overwrite an admin-entered forecast with a provider null
+         forecast = coalesce(public.events.forecast, excluded.forecast),
+         forecast_source = coalesce(public.events.forecast_source, excluded.forecast_source),
+         previous = coalesce(excluded.previous, public.events.previous),
+         source_name = excluded.source_name,
+         source_url = excluded.source_url`,
+      [
+        event.externalUid, event.indicatorSlug, event.title, event.currency, event.impact,
+        event.scheduledAt, event.referencePeriod, event.actual, event.forecast,
+        event.forecastSource, event.previous, event.unit, event.sourceName, event.sourceUrl
+      ]
+    );
+  }
+
+  async upsertObservation(observation: ProviderObservation): Promise<void> {
+    await query(
+      `insert into public.indicator_observations
+         (indicator_id, period, period_start, value, source_name, source_url, retrieved_at)
+       select id, $2, $3, $4, $5, $6, now() from public.indicators where slug = $1
+       on conflict (indicator_id, period) do update set
+         value = excluded.value, source_name = excluded.source_name,
+         source_url = excluded.source_url, retrieved_at = now()`,
+      [observation.indicatorSlug, observation.period, observation.periodStart,
+       observation.value, observation.sourceName, observation.sourceUrl]
+    );
+  }
+
+  async upsertNews(item: ProviderNews): Promise<void> {
+    await query(
+      `insert into public.news_items
+         (external_uid, title, summary, source_name, source_url, currencies, status, published_at)
+       values ($1, $2, $3, $4, $5, $6, 'published', $7)
+       on conflict (external_uid) do update set
+         title = excluded.title, summary = excluded.summary,
+         source_name = excluded.source_name, source_url = excluded.source_url`,
+      [item.externalUid, item.title, item.summary, item.sourceName, item.sourceUrl,
+       item.currencies, item.publishedAt]
+    );
+  }
+
+  /** Fill Actual/Previous on calendar events from official observations. */
+  async refreshActuals(): Promise<void> {
+    await query(
+      `update public.events e set actual = o.value, status = 'released'
+       from public.indicator_observations o
+       where o.indicator_id = e.indicator_id
+         and e.reference_period is not null
+         and o.period = e.reference_period
+         and e.actual is null`
+    );
+    await query(
+      `update public.events e set previous = prior.value
+       from public.indicator_observations prior
+       where prior.indicator_id = e.indicator_id
+         and e.reference_period is not null
+         and prior.period_start = (
+           select max(o2.period_start) from public.indicator_observations o2
+           where o2.indicator_id = e.indicator_id and o2.period < e.reference_period
+         )
+         and e.previous is null`
+    );
+    await query(
+      `update public.events e set previous = latest.value
+       from (
+         select distinct on (indicator_id) indicator_id, value
+         from public.indicator_observations
+         order by indicator_id, period_start desc
+       ) latest
+       where latest.indicator_id = e.indicator_id
+         and e.scheduled_at > now()
+         and e.actual is null`
+    );
+  }
+
+  async log(provider: string, status: "SUCCESS" | "FAILED" | "SKIPPED", message: string, records: number, startedAt: Date): Promise<void> {
+    await query(
+      `insert into public.ingestion_logs (provider, status, message, records_processed, started_at, finished_at)
+       values ($1, $2, $3, $4, $5, now())`,
+      [provider, status, message.slice(0, 1000), records, startedAt.toISOString()]
+    );
+  }
+}
+
+export interface IngestionResult {
+  provider: string;
+  status: "SUCCESS" | "FAILED" | "SKIPPED";
+  recordsProcessed: number;
+  message: string;
+}
+
+/** Fetch -> validate -> normalize (adapter DTOs) -> deduplicated upsert -> log. */
+export async function runIngestion(
+  provider: EconomicDataProvider,
+  repository: IngestionRepository,
+  cache?: TtlCache
+): Promise<IngestionResult> {
+  const startedAt = new Date();
+  try {
+    const raw = await provider.fetchPayload();
+    if (raw === null) {
+      const message = "Not configured (missing free API key); skipped without fake data";
+      await repository.log(provider.name, "SKIPPED", message, 0, startedAt);
+      return { provider: provider.name, status: "SKIPPED", recordsProcessed: 0, message };
+    }
+    const payload: ProviderPayload = providerPayloadSchema.parse(raw);
+    for (const event of payload.events) await repository.upsertEvent(event);
+    for (const observation of payload.observations) await repository.upsertObservation(observation);
+    for (const item of payload.news) await repository.upsertNews(item);
+    await repository.refreshActuals();
+    const records = payload.events.length + payload.observations.length + payload.news.length;
+    await repository.log(provider.name, "SUCCESS", "Ingestion completed", records, startedAt);
+    cache?.clear();
+    return { provider: provider.name, status: "SUCCESS", recordsProcessed: records, message: "Ingestion completed" };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Unknown ingestion error";
+    await repository.log(provider.name, "FAILED", message, 0, startedAt).catch(() => undefined);
+    return {
+      provider: provider.name, status: "FAILED", recordsProcessed: 0,
+      message: `Provider failed; serving last stored data. ${message}`
+    };
+  }
+}
+
+export async function runAllIngestion(
+  providers: EconomicDataProvider[],
+  repository: IngestionRepository,
+  cache?: TtlCache
+): Promise<IngestionResult[]> {
+  const results: IngestionResult[] = [];
+  for (const provider of providers) {
+    results.push(await runIngestion(provider, repository, cache));
+  }
+  return results;
+}
+
+export async function ingestionStatus(): Promise<Array<{
+  provider: string; status: string; finishedAt: string | null; stale: boolean; message: string;
+}>> {
+  const rows = await query<{ provider: string; status: string; message: string; finished_at: Date | null }>(
+    `select distinct on (provider) provider, status, message, finished_at
+     from public.ingestion_logs order by provider, started_at desc`
+  );
+  const staleMs = config.STALE_AFTER_HOURS * 60 * 60 * 1000;
+  return rows.map((row) => ({
+    provider: row.provider,
+    status: row.status,
+    message: row.message,
+    finishedAt: row.finished_at ? new Date(row.finished_at).toISOString() : null,
+    stale: row.status === "FAILED"
+      || !row.finished_at
+      || Date.now() - new Date(row.finished_at).getTime() > staleMs
+  }));
+}
+
+export async function countEvents(): Promise<number> {
+  const row = await queryOne<{ count: string }>("select count(*)::text as count from public.events");
+  return Number(row?.count ?? 0);
+}
