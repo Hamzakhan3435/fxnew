@@ -640,5 +640,5 @@ export class OfficialNewsProvider implements EconomicDataProvider {
 }
 
 export function allProviders(): EconomicDataProvider[] {
-  return [new BlsProvider(), new EurostatProvider(), new EcbProvider(), new BeaProvider(), new BoeProvider(), new BocProvider(), new BisProvider(), new OfficialNewsProvider()];
+  return [new OfficialNewsProvider(), new BoeProvider(), new BocProvider(), new BisProvider(), new BeaProvider(), new EurostatProvider(), new BlsProvider(), new EcbProvider()];
 }

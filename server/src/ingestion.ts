@@ -214,7 +214,8 @@ export interface IngestionResult {
 export async function runIngestion(
   provider: EconomicDataProvider,
   repository: IngestionRepository,
-  cache?: TtlCache
+  cache?: TtlCache,
+  skipRefreshActuals = false
 ): Promise<IngestionResult> {
   const startedAt = new Date();
   try {
@@ -231,7 +232,7 @@ export async function runIngestion(
     else for (const observation of payload.observations) await repository.upsertObservation(observation);
     if (repository.upsertNewsItems) await repository.upsertNewsItems(payload.news);
     else for (const item of payload.news) await repository.upsertNews(item);
-    await repository.refreshActuals();
+    if (!skipRefreshActuals) await repository.refreshActuals();
     const records = payload.events.length + payload.observations.length + payload.news.length;
     await repository.log(provider.name, "SUCCESS", "Ingestion completed", records, startedAt);
     cache?.clear();
@@ -299,7 +300,7 @@ export async function runAllIngestion(
   const runOne = async (provider: EconomicDataProvider): Promise<IngestionResult> => {
       try {
         return await withTimeout(
-          runIngestion(provider, repository, cache), PROVIDER_TIMEOUT_MS, provider.name);
+          runIngestion(provider, repository, cache, true), PROVIDER_TIMEOUT_MS, provider.name);
       } catch (error) {
         const message = error instanceof Error ? error.message : "Unknown ingestion error";
         await repository.log(provider.name, "FAILED", message, 0, new Date()).catch(() => undefined);
@@ -318,6 +319,9 @@ export async function runAllIngestion(
     }
   });
   await Promise.allSettled(workers);
+  // One Actual/Previous refresh for the whole run instead of per provider.
+  await repository.refreshActuals().catch(() => undefined);
+  cache?.clear();
   return results;
   } finally {
     if (lockClient) {
