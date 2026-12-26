@@ -725,7 +725,7 @@ export async function buildApp() {
     };
     for (const [path, page] of Object.entries(sectionPages)) {
       app.get(path, async (_request, reply) =>
-        reply.type("text/html").send(renderShell(page.title, page.description, page.body)));
+        reply.header("cache-control", "no-cache").type("text/html").send(renderShell(page.title, page.description, page.body)));
     }
 
     app.get("/*", async (request, reply) => {
