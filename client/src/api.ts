@@ -105,6 +105,9 @@ export const api = {
   adminDeleteEvent: (id: string) => request(`/admin/events/${id}`, { method: "DELETE" }),
   adminCreateNews: (body: AdminNewsInput) =>
     request<{ data: { id: string } }>("/admin/news", { method: "POST", body: JSON.stringify(body) }),
+  adminUpdateNews: (id: string, body: AdminNewsInput) =>
+    request<{ data: { id: string } }>(`/admin/news/${id}`, { method: "PUT", body: JSON.stringify(body) }),
+  adminDeleteNews: (id: string) => request(`/admin/news/${id}`, { method: "DELETE" }),
   adminSignUpload: (contentType: string, sizeBytes: number) =>
     request<{ data: SignedUpload }>("/admin/uploads/sign", {
       method: "POST", body: JSON.stringify({ contentType, sizeBytes })

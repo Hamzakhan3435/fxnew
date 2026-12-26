@@ -193,6 +193,15 @@ export function AdminPage() {
   const me = useQuery({ queryKey: ["me"], queryFn: api.me });
   const indicators = useQuery({ queryKey: ["indicators"], queryFn: api.indicators });
   const [notice, setNotice] = useState<string | null>(null);
+  const [editingEventId, setEditingEventId] = useState<string | null>(null);
+  const isAdmin = me.data?.data.role === "admin";
+  const recentEvents = useQuery({
+    queryKey: ["admin", "events"], enabled: isAdmin,
+    queryFn: () => api.events(new URLSearchParams({ page: "1", pageSize: "20" }))
+  });
+  const recentNews = useQuery({
+    queryKey: ["admin", "news"], enabled: isAdmin, queryFn: () => api.news(1, 10)
+  });
 
   const [eventForm, setEventForm] = useState({
     indicatorSlug: "", title: "", currency: "USD", impact: "HIGH",
@@ -233,9 +242,14 @@ export function AdminPage() {
         sourceName: eventForm.sourceName,
         sourceUrl: eventForm.sourceUrl || null
       };
-      return api.adminCreateEvent(body);
+      return editingEventId ? api.adminUpdateEvent(editingEventId, body) : api.adminCreateEvent(body);
     },
-    onSuccess: () => setNotice("Event saved."),
+    onSuccess: () => {
+      setNotice(editingEventId ? "Event updated." : "Event saved.");
+      setEditingEventId(null);
+      void queryClient.invalidateQueries({ queryKey: ["admin", "events"] });
+      void queryClient.invalidateQueries({ queryKey: ["events"] });
+    },
     onError: (error) => setNotice(error.message)
   });
 
@@ -273,7 +287,30 @@ export function AdminPage() {
       };
       return api.adminCreateNews(body);
     },
-    onSuccess: () => setNotice("News saved."),
+    onSuccess: () => {
+      setNotice("News saved.");
+      void queryClient.invalidateQueries({ queryKey: ["admin", "news"] });
+      void queryClient.invalidateQueries({ queryKey: ["news"] });
+    },
+    onError: (error) => setNotice(error.message)
+  });
+
+  const deleteEvent = useMutation({
+    mutationFn: (id: string) => api.adminDeleteEvent(id),
+    onSuccess: () => {
+      setNotice("Event deleted.");
+      void queryClient.invalidateQueries({ queryKey: ["admin", "events"] });
+      void queryClient.invalidateQueries({ queryKey: ["events"] });
+    },
+    onError: (error) => setNotice(error.message)
+  });
+  const deleteNews = useMutation({
+    mutationFn: (id: string) => api.adminDeleteNews(id),
+    onSuccess: () => {
+      setNotice("News deleted.");
+      void queryClient.invalidateQueries({ queryKey: ["admin", "news"] });
+      void queryClient.invalidateQueries({ queryKey: ["news"] });
+    },
     onError: (error) => setNotice(error.message)
   });
 
@@ -312,9 +349,48 @@ export function AdminPage() {
         {notice && <p role="status" className="mt-3 rounded-lg bg-slate-100 px-3 py-2 text-sm dark:bg-slate-800">{notice}</p>}
       </div>
 
+
+      <section aria-label="Dashboard" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {([
+          [recentEvents.data ? String(recentEvents.data.pagination.total) : "—", "Calendar events"],
+          [recentNews.data ? String(recentNews.data.pagination.total) : "—", "News items"],
+          [indicators.data ? String(indicators.data.data.length) : "—", "Indicators"],
+          [recentEvents.data?.stale ? "Stale" : "Fresh", "Official data status"]
+        ] as Array<[string, string]>).map(([value, label]) => (
+          <div key={label} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+            <p className="text-2xl font-bold tabular-nums">{value}</p>
+            <p className="mt-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">{label}</p>
+          </div>
+        ))}
+      </section>
+
+      <section aria-label="Data providers" className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+        <h2 className="font-bold">Official data providers</h2>
+        {recentEvents.isLoading && <LoadingState label="Loading provider status" />}
+        <ul className="mt-3 divide-y divide-slate-100 text-sm dark:divide-slate-800">
+          {(recentEvents.data?.ingestion ?? []).map((provider) => (
+            <li key={provider.provider} className="flex flex-wrap items-center justify-between gap-2 py-2">
+              <span className="font-medium">{provider.provider}</span>
+              <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide ${
+                provider.status === "SUCCESS"
+                  ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200"
+                  : provider.status === "SKIPPED"
+                    ? "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                    : "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-200"}`}>
+                {provider.status}
+              </span>
+              <span className="w-full text-xs text-slate-500 dark:text-slate-400">
+                {provider.finishedAt ? `Last run ${formatDateTime(provider.finishedAt, "UTC")}` : "Never run"}
+                {provider.message ? ` · ${provider.message}` : ""}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </section>
+
       <form className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"
         onSubmit={(e) => { e.preventDefault(); createEvent.mutate(); }}>
-        <h2 className="font-bold">Add / correct event</h2>
+        <h2 className="font-bold">{editingEventId ? "Edit event" : "Add / correct event"}</h2>
         <div className="mt-4 grid gap-4 md:grid-cols-2">
           <label className={labelClass}>Indicator
             <select value={eventForm.indicatorSlug} onChange={setEvent("indicatorSlug")} className={inputClass}>
@@ -365,8 +441,14 @@ export function AdminPage() {
         </div>
         <button disabled={createEvent.isPending}
           className="mt-4 rounded-lg bg-teal-700 px-4 py-2 text-sm font-medium text-white hover:bg-teal-800 disabled:opacity-50">
-          Save event
+          {editingEventId ? "Update event" : "Save event"}
         </button>
+        {editingEventId && (
+          <button type="button" onClick={() => setEditingEventId(null)}
+            className="ml-3 rounded-lg border border-slate-300 px-4 py-2 text-sm dark:border-slate-600">
+            Cancel edit
+          </button>
+        )}
       </form>
 
       <form className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"
@@ -413,6 +495,80 @@ export function AdminPage() {
           Save news
         </button>
       </form>
+
+      <section aria-label="Recent events" className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+        <h2 className="font-bold">Recent events</h2>
+        {recentEvents.isLoading && <LoadingState label="Loading events" />}
+        {recentEvents.data && recentEvents.data.data.length === 0 && (
+          <EmptyState message="No events yet. Refresh official data or add one above." />
+        )}
+        <div className="mt-3 overflow-x-auto">
+          <table className="w-full min-w-[640px] text-left text-sm">
+            <thead className="text-xs uppercase tracking-wide text-slate-500 dark:text-slate-400">
+              <tr><th className="py-2 pr-3">When (UTC)</th><th className="py-2 pr-3">Cur</th>
+              <th className="py-2 pr-3">Event</th><th className="py-2 pr-3 text-right">Actual</th>
+              <th className="py-2 pr-3 text-right">Forecast</th><th className="py-2">Actions</th></tr>
+            </thead>
+            <tbody>
+              {(recentEvents.data?.data ?? []).map((event) => (
+                <tr key={event.id} className="border-t border-slate-100 dark:border-slate-800">
+                  <td className="whitespace-nowrap py-2 pr-3 tabular-nums">{formatDateTime(event.scheduledAt, "UTC")}</td>
+                  <td className="py-2 pr-3 font-semibold">{event.currency}</td>
+                  <td className="py-2 pr-3">{event.title} <ImpactBadge impact={event.impact} /></td>
+                  <td className="py-2 pr-3 text-right tabular-nums">{formatValue(event.actual, event.unit)}</td>
+                  <td className="py-2 pr-3 text-right tabular-nums">{formatValue(event.forecast, event.unit)}</td>
+                  <td className="whitespace-nowrap py-2">
+                    <button type="button" className="mr-3 font-medium text-teal-800 underline dark:text-teal-300"
+                      onClick={() => {
+                        setEditingEventId(event.id);
+                        setEventForm({
+                          indicatorSlug: event.indicatorSlug ?? "", title: event.title,
+                          currency: event.currency, impact: event.impact,
+                          scheduledAt: event.scheduledAt.slice(0, 16),
+                          referencePeriod: event.referencePeriod ?? "",
+                          actual: event.actual === null ? "" : String(event.actual),
+                          forecast: event.forecast === null ? "" : String(event.forecast),
+                          previous: event.previous === null ? "" : String(event.previous),
+                          unit: event.unit, sourceName: event.sourceName,
+                          sourceUrl: event.sourceUrl ?? ""
+                        });
+                        window.scrollTo({ top: 0, behavior: "smooth" });
+                      }}>Edit</button>
+                    <button type="button" disabled={deleteEvent.isPending}
+                      className="font-medium text-red-700 underline disabled:opacity-50 dark:text-red-300"
+                      onClick={() => {
+                        if (window.confirm(`Delete "${event.title}"?`)) deleteEvent.mutate(event.id);
+                      }}>Delete</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section aria-label="Recent news" className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+        <h2 className="font-bold">Recent news</h2>
+        {recentNews.isLoading && <LoadingState label="Loading news" />}
+        {recentNews.data && recentNews.data.data.length === 0 && (
+          <EmptyState message="No news yet. Publish original news above." />
+        )}
+        <ul className="mt-3 divide-y divide-slate-100 text-sm dark:divide-slate-800">
+          {(recentNews.data?.data ?? []).map((item) => (
+            <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+              <span><span className="font-medium">{item.title}</span>
+                <span className="block text-xs text-slate-500 dark:text-slate-400">
+                  {item.sourceName} · {formatDateTime(item.publishedAt, "UTC")}
+                </span></span>
+              <button type="button" disabled={deleteNews.isPending}
+                className="font-medium text-red-700 underline disabled:opacity-50 dark:text-red-300"
+                onClick={() => {
+                  if (window.confirm(`Delete news "${item.title}"?`)) deleteNews.mutate(item.id);
+                }}>Delete</button>
+            </li>
+          ))}
+        </ul>
+      </section>
     </section>
   );
 }
