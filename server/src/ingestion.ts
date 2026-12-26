@@ -285,9 +285,9 @@ export async function runAllIngestion(
       }
   };
   const results: IngestionResult[] = [];
-  // Cap concurrency at 3 so parallel ingestion cannot exhaust the
+  // Cap concurrency at 2 so parallel ingestion cannot exhaust the
   // Supabase session pooler while still preventing provider starvation.
-  const workers = Array.from({ length: Math.min(3, queue.length) }, async () => {
+  const workers = Array.from({ length: Math.min(2, queue.length) }, async () => {
     for (let provider = queue.shift(); provider; provider = queue.shift()) {
       results.push(await runOne(provider));
     }

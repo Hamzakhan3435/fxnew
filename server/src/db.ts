@@ -13,7 +13,7 @@ export const pool = new pg.Pool({
   // Small pool: Supabase session-pooler connections are limited, and several
   // container instances may run at once. A large pool exhausts the pooler
   // (XX000) during parallel ingestion.
-  max: 4,
+  max: 2,
   connectionTimeoutMillis: 10_000,
   idleTimeoutMillis: 30_000,
   ssl: config.DATABASE_URL.includes("supabase.co") || config.DATABASE_URL.includes("sslmode=require")
