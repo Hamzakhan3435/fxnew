@@ -19,7 +19,7 @@ const schema = z.object({
   MAX_IMAGE_BYTES: z.coerce.number().int().min(1024).default(5_242_880),
   BLS_API_KEY: optional,
   BEA_API_KEY: optional,
-  INGESTION_USER_AGENT: z.string().default("MeridianFX/1.0"),
+  INGESTION_USER_AGENT: z.string().default("MeridianFX/1.0 (+https://fxnewsignal.vercel.app)"),
   INGESTION_INTERVAL_MINUTES: z.coerce.number().int().min(5).default(60),
   STALE_AFTER_HOURS: z.coerce.number().min(1).default(26),
   CACHE_TTL_SECONDS: z.coerce.number().int().min(0).default(60),

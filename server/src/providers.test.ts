@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   beaObservations, blsObservations, bocObservations, eurostatObservations,
   extractZipCsv, meetingScheduleEvents, mergeScheduleEvents, parseBisPolicyRatesCsv,
-  parseBlsIcs, parseBlsScheduleHtml, parseBoeCsv, parseEcbCsv, parseRss, upcomingWithin
+  blsMaintainedScheduleEvents, parseBlsIcs, parseBlsScheduleHtml, parseBoeCsv, parseEcbCsv, parseRss, upcomingWithin
 } from "./providers.js";
 
 // Fixtures only — never shipped as production data.
@@ -215,6 +215,20 @@ describe("official source parsers", () => {
     expect(byUid("official-schedule:ca-policy-rate:2027-01-27")?.scheduledAt)
       .toBe("2027-01-27T14:45:00.000Z");
     expect(events.every((e) => e.actual === null && e.forecast === null)).toBe(true);
+  });
+
+  it("maintained BLS 2027 fallback has verified January dates", () => {
+    const events = blsMaintainedScheduleEvents(2027);
+    expect(events).toHaveLength(48); // 12 each CPI/PPI + 12 payrolls + 12 unemployment
+    const jan = events.filter((e) => e.scheduledAt.startsWith("2027-01"));
+    expect(jan.map((e) => `${e.scheduledAt.slice(0, 10)} ${e.title}`).sort()).toEqual([
+      "2027-01-08 Non-Farm Employment Change",
+      "2027-01-08 Unemployment Rate",
+      "2027-01-13 Consumer Price Index m/m",
+      "2027-01-14 Producer Price Index"
+    ]);
+    expect(jan.every((e) => e.referencePeriod === "2026-12" && e.forecast === null)).toBe(true);
+    expect(blsMaintainedScheduleEvents(2028)).toEqual([]);
   });
 
 });

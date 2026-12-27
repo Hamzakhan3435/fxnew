@@ -260,6 +260,52 @@ export function parseBlsScheduleHtml(html: string): ProviderEvent[] {
   return events;
 }
 
+
+/**
+ * Maintained fallback: BLS 2027 release dates verified 2026-12-27 from the
+ * official schedule page (bls.gov/schedule/2027/home.htm, last modified
+ * 2026-11-09). Used when BLS refuses automated fetching (observed HTTP 403
+ * from the production host). All releases 08:30 Eastern; reference month is
+ * the month before release. Update yearly from the official page.
+ */
+export const BLS_SCHEDULE_2027: Record<string, string[]> = {
+  "Employment Situation": ["01-08", "02-05", "03-05", "04-02", "05-07", "06-04", "07-02", "08-06", "09-03", "10-08", "11-05", "12-03"],
+  "Consumer Price Index": ["01-13", "02-11", "03-10", "04-13", "05-12", "06-10", "07-14", "08-11", "09-14", "10-14", "11-10", "12-10"],
+  "Producer Price Index": ["01-14", "02-12", "03-12", "04-14", "05-13", "06-11", "07-15", "08-10", "09-10", "10-15", "11-12", "12-15"]
+};
+
+export function blsMaintainedScheduleEvents(year = 2027): ProviderEvent[] {
+  if (year !== 2027) return [];
+  const events: ProviderEvent[] = [];
+  for (const [name, dates] of Object.entries(BLS_SCHEDULE_2027)) {
+    const rule = BLS_RELEASE_RULES.find((r) => r.name === name);
+    if (!rule) continue;
+    for (const md of dates) {
+      const [mo, d] = md.split("-").map(Number);
+      const scheduledAt = zonedToUtc(year, mo, d, 8, 30, 0, "America/New_York");
+      const base = {
+        currency: "USD" as const, impact: rule.impact,
+        scheduledAt: scheduledAt.toISOString(),
+        referencePeriod: previousMonthPeriod(scheduledAt),
+        actual: null, forecast: null, forecastSource: null, previous: null,
+        sourceName: "U.S. Bureau of Labor Statistics",
+        sourceUrl: "https://www.bls.gov/schedule/2027/home.htm"
+      };
+      events.push({
+        ...base, externalUid: `bls-schedule:${rule.slug ?? "us-ppi"}:${year}-${md}`,
+        indicatorSlug: rule.slug, title: rule.title, unit: rule.unit
+      });
+      if (rule.slug === "us-nonfarm-payrolls") {
+        events.push({
+          ...base, externalUid: `bls-schedule:us-unemployment-rate:${year}-${md}`,
+          indicatorSlug: "us-unemployment-rate", title: "Unemployment Rate", unit: "%"
+        });
+      }
+    }
+  }
+  return events;
+}
+
 /** Merge schedule sources, de-duplicated by indicator/title + release time. */
 export function mergeScheduleEvents(primary: ProviderEvent[], secondary: ProviderEvent[]): ProviderEvent[] {
   const seen = new Set(primary.map((e) => `${e.indicatorSlug ?? e.title}|${e.scheduledAt}`));
@@ -852,7 +898,11 @@ export class BlsScheduleProvider implements EconomicDataProvider {
           `BLS ${scheduleYear} schedule page failed: ${error instanceof Error ? error.message : "unknown error"}`);
       }
     }
-    payload.events = mergeScheduleEvents(payload.events, []);
+    // Maintained official-schedule fallback (BLS may refuse automated
+    // fetching from datacenter hosts with HTTP 403).
+    payload.events = mergeScheduleEvents(payload.events,
+      [...blsMaintainedScheduleEvents(year), ...blsMaintainedScheduleEvents(year + 1)]
+        .filter((e) => new Date(e.scheduledAt).getTime() >= now.getTime() - 24 * 60 * 60 * 1000));
     if (upcomingWithin(payload.events, 30, now) === 0) {
       payload.warnings.push(
         "BLS schedule returned no upcoming releases in the next 30 days; calendar may be empty");
