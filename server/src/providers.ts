@@ -828,6 +828,39 @@ export class OfficialSchedulesProvider implements EconomicDataProvider {
   }
 }
 
+
+/**
+ * Lightweight BLS upcoming-release schedule (official published schedule
+ * pages only, no observations). Runs even when another instance holds the
+ * ingestion lock, so January releases cannot stay missing behind a frozen
+ * container or a failing heavy BLS run.
+ */
+export class BlsScheduleProvider implements EconomicDataProvider {
+  readonly name = "bls-schedule";
+  readonly runWithoutLock = true;
+  async fetchPayload(): Promise<ProviderPayload> {
+    const payload = empty();
+    const now = new Date();
+    const year = now.getUTCFullYear();
+    for (const scheduleYear of [year, year + 1]) {
+      try {
+        const page = await fetchWithRetry(`https://www.bls.gov/schedule/${scheduleYear}/home.htm`, {});
+        payload.events.push(...parseBlsScheduleHtml(await page.text())
+          .filter((e) => new Date(e.scheduledAt).getTime() >= now.getTime() - 24 * 60 * 60 * 1000));
+      } catch (error) {
+        payload.warnings.push(
+          `BLS ${scheduleYear} schedule page failed: ${error instanceof Error ? error.message : "unknown error"}`);
+      }
+    }
+    payload.events = mergeScheduleEvents(payload.events, []);
+    if (upcomingWithin(payload.events, 30, now) === 0) {
+      payload.warnings.push(
+        "BLS schedule returned no upcoming releases in the next 30 days; calendar may be empty");
+    }
+    return providerPayloadSchema.parse(payload);
+  }
+}
+
 export function allProviders(): EconomicDataProvider[] {
-  return [new OfficialSchedulesProvider(), new OfficialNewsProvider(), new BoeProvider(), new BocProvider(), new BisProvider(), new BeaProvider(), new EurostatProvider(), new BlsProvider(), new EcbProvider()];
+  return [new OfficialSchedulesProvider(), new BlsScheduleProvider(), new OfficialNewsProvider(), new BoeProvider(), new BocProvider(), new BisProvider(), new BeaProvider(), new EurostatProvider(), new BlsProvider(), new EcbProvider()];
 }
