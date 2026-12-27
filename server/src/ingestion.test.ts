@@ -20,8 +20,10 @@ class MemoryRepository implements IngestionRepository {
   }
   async upsertNews(item: ProviderNews): Promise<void> { this.news.set(item.externalUid, item); }
   async refreshActuals(): Promise<void> { /* covered by SQL in production */ }
-  async log(_p: string, status: "SUCCESS" | "FAILED" | "SKIPPED"): Promise<void> {
+  messages: string[] = [];
+  async log(_p: string, status: "SUCCESS" | "FAILED" | "SKIPPED", message = ""): Promise<void> {
     this.logs.push(status);
+    this.messages.push(message);
   }
 }
 
@@ -65,6 +67,22 @@ describe("ingestion upsert", () => {
     expect(failed.status).toBe("FAILED");
     expect(repository.events.size).toBe(1);
   });
+  it("surfaces provider warnings instead of a silent SUCCESS", async () => {
+    const repository = new MemoryRepository();
+    const provider = {
+      name: "bls",
+      fetchPayload: async () => ({
+        ...payload, events: [],
+        warnings: ["BLS schedule returned no upcoming releases in the next 30 days"]
+      })
+    };
+    const result = await runIngestion(provider, repository);
+    expect(result.status).toBe("SUCCESS");
+    expect(result.message).toContain("warnings");
+    expect(result.message).toContain("no upcoming releases");
+    expect(repository.messages[0]).toContain("no upcoming releases");
+  });
+
 });
 
 describe("parallel ingestion", () => {

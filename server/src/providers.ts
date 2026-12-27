@@ -45,7 +45,7 @@ export async function fetchWithRetry(url: string, init: RequestInit, attempts = 
   throw lastError;
 }
 
-const empty = (): ProviderPayload => ({ events: [], observations: [], news: [] });
+const empty = (): ProviderPayload => ({ events: [], observations: [], news: [], warnings: [] });
 
 function pctChange(current: number, previous: number): number {
   return Math.round(((current / previous) - 1) * 100 * 100) / 100;
@@ -193,6 +193,83 @@ export function blsObservations(series: BlsSeries[]): ProviderObservation[] {
   return out;
 }
 
+
+const BLS_RELEASE_RULES: Array<{ name: string; slug: string | null; title: string; impact: "HIGH" | "MEDIUM"; unit: string }> = [
+  { name: "Consumer Price Index", slug: "us-cpi-mm", title: "Consumer Price Index m/m", impact: "HIGH", unit: "%" },
+  { name: "Employment Situation", slug: "us-nonfarm-payrolls", title: "Non-Farm Employment Change", impact: "HIGH", unit: "K" },
+  { name: "Producer Price Index", slug: null, title: "Producer Price Index", impact: "MEDIUM", unit: "%" }
+];
+
+/**
+ * Parse the official BLS "Schedule of Selected Releases" page for a year
+ * (https://www.bls.gov/schedule/<year>/home.htm). The .ics feed only lists
+ * releases through the current calendar year, so next year's releases come
+ * from this published schedule. Only official dates/times/reference months
+ * are taken; Forecast stays null ("—" in the UI).
+ */
+export function parseBlsScheduleHtml(html: string): ProviderEvent[] {
+  const text = html
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;|&#160;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/\s+/g, " ");
+  const monthNames = Object.keys(MONTHS).join("|");
+  const pattern = new RegExp(
+    `(${monthNames})\\s+(\\d{1,2}),\\s+(\\d{4})\\s+(\\d{1,2}):(\\d{2})\\s+(AM|PM)\\s+` +
+    `(Employment Situation|Consumer Price Index|Producer Price Index)\\s+for\\s+(${monthNames})\\s+(\\d{4})`,
+    "gi"
+  );
+  const events: ProviderEvent[] = [];
+  for (const match of text.matchAll(pattern)) {
+    const [, monthName, day, year, hourRaw, minute, ampm, release, refMonth, refYear] = match;
+    const rule = BLS_RELEASE_RULES.find((r) => r.name === release);
+    if (!rule) continue;
+    let hour = Number(hourRaw) % 12;
+    if (ampm.toUpperCase() === "PM") hour += 12;
+    // BLS schedule times are Eastern Time (America/New_York), DST-aware.
+    const scheduledAt = zonedToUtc(
+      Number(year), Number(MONTHS[monthName.toLowerCase()]), Number(day),
+      hour, Number(minute), 0, "America/New_York"
+    );
+    const referencePeriod = `${refYear}-${MONTHS[refMonth.toLowerCase()]}`;
+    const dateKey = scheduledAt.toISOString().slice(0, 10);
+    const base = {
+      currency: "USD" as const, impact: rule.impact,
+      scheduledAt: scheduledAt.toISOString(), referencePeriod,
+      actual: null, forecast: null, forecastSource: null, previous: null,
+      sourceName: "U.S. Bureau of Labor Statistics",
+      sourceUrl: `https://www.bls.gov/schedule/${year}/home.htm`
+    };
+    events.push({
+      ...base,
+      externalUid: `bls-schedule:${rule.slug ?? "us-ppi"}:${dateKey}`,
+      indicatorSlug: rule.slug, title: rule.title, unit: rule.unit
+    });
+    if (rule.slug === "us-nonfarm-payrolls") {
+      events.push({
+        ...base,
+        externalUid: `bls-schedule:us-unemployment-rate:${dateKey}`,
+        indicatorSlug: "us-unemployment-rate", title: "Unemployment Rate", unit: "%"
+      });
+    }
+  }
+  return events;
+}
+
+/** Merge schedule sources, de-duplicated by indicator/title + release time. */
+export function mergeScheduleEvents(primary: ProviderEvent[], secondary: ProviderEvent[]): ProviderEvent[] {
+  const seen = new Set(primary.map((e) => `${e.indicatorSlug ?? e.title}|${e.scheduledAt}`));
+  return [...primary, ...secondary.filter((e) => !seen.has(`${e.indicatorSlug ?? e.title}|${e.scheduledAt}`))];
+}
+
+export function upcomingWithin(events: ProviderEvent[], days: number, now = new Date()): number {
+  const until = now.getTime() + days * 24 * 60 * 60 * 1000;
+  return events.filter((e) => {
+    const t = new Date(e.scheduledAt).getTime();
+    return t >= now.getTime() && t <= until;
+  }).length;
+}
+
 export class BlsProvider implements EconomicDataProvider {
   readonly name = "bls";
   async fetchPayload(): Promise<ProviderPayload> {
@@ -213,13 +290,34 @@ export class BlsProvider implements EconomicDataProvider {
       throw new Error(`BLS API status ${json.status}`);
     }
     payload.observations = blsObservations(json.Results.series);
+    // Release schedule: the .ics feed (current year only) plus the official
+    // published schedule pages for this year and next. Schedule-page events
+    // are limited to upcoming releases so they cannot duplicate historical
+    // .ics events already stored under different UIDs.
+    const now = new Date();
+    let icsEvents: ProviderEvent[] = [];
     try {
       const icsResponse = await fetchWithRetry("https://www.bls.gov/schedule/news_release/bls.ics", {});
-      payload.events = parseBlsIcs(await icsResponse.text());
-    } catch {
-      // Schedule feed can refuse automated traffic; observations still ingest
-      // and the failure is visible because no upcoming BLS events appear.
-      payload.events = [];
+      icsEvents = parseBlsIcs(await icsResponse.text());
+    } catch (error) {
+      payload.warnings.push(
+        `BLS .ics schedule feed failed: ${error instanceof Error ? error.message : "unknown error"}`);
+    }
+    const scheduleEvents: ProviderEvent[] = [];
+    for (const scheduleYear of [year, year + 1]) {
+      try {
+        const page = await fetchWithRetry(`https://www.bls.gov/schedule/${scheduleYear}/home.htm`, {});
+        scheduleEvents.push(...parseBlsScheduleHtml(await page.text())
+          .filter((e) => new Date(e.scheduledAt).getTime() >= now.getTime() - 24 * 60 * 60 * 1000));
+      } catch (error) {
+        payload.warnings.push(
+          `BLS ${scheduleYear} schedule page failed: ${error instanceof Error ? error.message : "unknown error"}`);
+      }
+    }
+    payload.events = mergeScheduleEvents(scheduleEvents, icsEvents);
+    if (upcomingWithin(payload.events, 30, now) === 0) {
+      payload.warnings.push(
+        "BLS schedule returned no upcoming releases in the next 30 days; calendar may be empty");
     }
     return providerPayloadSchema.parse(payload);
   }
@@ -639,6 +737,92 @@ export class OfficialNewsProvider implements EconomicDataProvider {
   }
 }
 
+
+// ------------------------------------------- Official meeting schedules 2027
+/**
+ * Central-bank decision dates taken from each bank's official published
+ * 2027 calendar (verified 2026-12-27). Maintained in code because none of
+ * these banks offers a machine-readable schedule feed; update yearly from
+ * the source URLs below. Only the scheduled date/time is stored — Actual
+ * and Forecast stay null ("—") until the decision is published and the
+ * policy-rate observation providers fill Actual/Previous.
+ *  - Fed FOMC (revised tentative schedule, 2026-11-12): decisions on the
+ *    second day at 14:00 ET; 2027-10-26/27 is a strategy meeting with no
+ *    policy decision, so it is deliberately excluded.
+ *  - ECB Governing Council monetary policy meetings: decision day 14:15
+ *    Europe/Berlin.
+ *  - Bank of England MPC: announcement 12:00 Europe/London.
+ *  - Bank of Canada: announcement 09:45 America/Toronto.
+ */
+interface MeetingSchedule {
+  slug: string; title: string; currency: ProviderEvent["currency"];
+  sourceName: string; sourceUrl: string; timeZone: string;
+  hour: number; minute: number; dates: string[];
+}
+export const MEETING_SCHEDULES_2027: MeetingSchedule[] = [
+  {
+    slug: "us-federal-funds-rate", title: "Federal Funds Rate", currency: "USD",
+    sourceName: "Board of Governors of the Federal Reserve System",
+    sourceUrl: "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261112a.htm",
+    timeZone: "America/New_York", hour: 14, minute: 0,
+    dates: ["2027-01-27", "2027-03-17", "2027-04-28", "2027-06-09", "2027-07-28", "2027-09-15", "2027-11-17"]
+  },
+  {
+    slug: "eu-deposit-facility-rate", title: "ECB Deposit Facility Rate", currency: "EUR",
+    sourceName: "European Central Bank",
+    sourceUrl: "https://www.ecb.europa.eu/press/calendars/mgcgc/html/index.en.html",
+    timeZone: "Europe/Berlin", hour: 14, minute: 15,
+    dates: ["2027-02-04", "2027-03-18", "2027-04-29", "2027-06-10", "2027-07-22", "2027-09-09", "2027-10-28", "2027-12-16"]
+  },
+  {
+    slug: "gb-bank-rate", title: "Official Bank Rate", currency: "GBP",
+    sourceName: "Bank of England",
+    sourceUrl: "https://www.bankofengland.co.uk/monetary-policy/upcoming-mpc-dates",
+    timeZone: "Europe/London", hour: 12, minute: 0,
+    dates: ["2027-02-04", "2027-03-18", "2027-04-29", "2027-06-17", "2027-07-29", "2027-09-16", "2027-11-04", "2027-12-16"]
+  },
+  {
+    slug: "ca-policy-rate", title: "Bank of Canada Policy Rate", currency: "CAD",
+    sourceName: "Bank of Canada",
+    sourceUrl: "https://www.bankofcanada.ca/content_type/upcoming-events/page/4/",
+    timeZone: "America/Toronto", hour: 9, minute: 45,
+    dates: ["2027-01-27", "2027-03-03", "2027-04-28", "2027-06-02", "2027-07-21", "2027-09-08", "2027-10-27", "2027-12-08"]
+  }
+];
+
+export function meetingScheduleEvents(schedules = MEETING_SCHEDULES_2027): ProviderEvent[] {
+  return schedules.flatMap((schedule) => schedule.dates.map((date) => {
+    const [y, mo, d] = date.split("-").map(Number);
+    const scheduledAt = zonedToUtc(y, mo, d, schedule.hour, schedule.minute, 0, schedule.timeZone);
+    return {
+      externalUid: `official-schedule:${schedule.slug}:${date}`,
+      indicatorSlug: schedule.slug,
+      title: schedule.title,
+      currency: schedule.currency,
+      impact: "HIGH" as const,
+      scheduledAt: scheduledAt.toISOString(),
+      referencePeriod: null,
+      actual: null, forecast: null, forecastSource: null, previous: null,
+      unit: "%",
+      sourceName: schedule.sourceName,
+      sourceUrl: schedule.sourceUrl
+    };
+  }));
+}
+
+export class OfficialSchedulesProvider implements EconomicDataProvider {
+  readonly name = "official-schedules";
+  async fetchPayload(): Promise<ProviderPayload> {
+    const payload = empty();
+    payload.events = meetingScheduleEvents();
+    if (upcomingWithin(payload.events, 60) === 0) {
+      payload.warnings.push(
+        "Official meeting schedules contain no decisions in the next 60 days; update MEETING_SCHEDULES for the new year");
+    }
+    return providerPayloadSchema.parse(payload);
+  }
+}
+
 export function allProviders(): EconomicDataProvider[] {
-  return [new OfficialNewsProvider(), new BoeProvider(), new BocProvider(), new BisProvider(), new BeaProvider(), new EurostatProvider(), new BlsProvider(), new EcbProvider()];
+  return [new OfficialSchedulesProvider(), new OfficialNewsProvider(), new BoeProvider(), new BocProvider(), new BisProvider(), new BeaProvider(), new EurostatProvider(), new BlsProvider(), new EcbProvider()];
 }

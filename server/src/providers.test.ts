@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   beaObservations, blsObservations, bocObservations, eurostatObservations,
-  extractZipCsv, parseBisPolicyRatesCsv, parseBlsIcs, parseBoeCsv, parseEcbCsv, parseRss
+  extractZipCsv, meetingScheduleEvents, mergeScheduleEvents, parseBisPolicyRatesCsv,
+  parseBlsIcs, parseBlsScheduleHtml, parseBoeCsv, parseEcbCsv, parseRss, upcomingWithin
 } from "./providers.js";
 
 // Fixtures only — never shipped as production data.
@@ -155,4 +156,65 @@ describe("official source parsers", () => {
     expect(news).toHaveLength(1);
     expect(news[0].sourceUrl).toContain("federalreserve.gov");
   });
+  it("parses the official BLS 2027 schedule page with explicit reference months", () => {
+    // Fixture shaped like bls.gov/schedule/2027/home.htm list view.
+    const html = `<ul>
+      <li>Friday, January 08, 2027 08:30 AM <strong>Employment Situation</strong> for December 2026</li>
+      <li>Wednesday, January 13, 2027 08:30 AM <strong>Consumer Price Index</strong> for December 2026</li>
+      <li>Thursday, January 14, 2027 08:30 AM <strong>Producer Price Index</strong> for December 2026</li>
+      <li>Friday, July 02, 2027 08:30 AM <strong>Employment Situation</strong> for June 2027</li>
+    </ul>`;
+    const events = parseBlsScheduleHtml(html);
+    expect(events).toHaveLength(6); // + unemployment twin for each Employment Situation
+    const nfp = events.find((e) => e.indicatorSlug === "us-nonfarm-payrolls");
+    expect(nfp?.scheduledAt).toBe("2027-01-08T13:30:00.000Z"); // 08:30 EST
+    expect(nfp?.referencePeriod).toBe("2026-12");
+    expect(nfp?.forecast).toBeNull();
+    expect(events.find((e) => e.indicatorSlug === "us-cpi-mm")?.scheduledAt)
+      .toBe("2027-01-13T13:30:00.000Z");
+    // Summer release converts with EDT (UTC-4), not EST.
+    expect(events.filter((e) => e.indicatorSlug === "us-nonfarm-payrolls")[1].scheduledAt)
+      .toBe("2027-07-02T12:30:00.000Z");
+  });
+
+  it("merges schedule sources without duplicating the same release", () => {
+    const html = "Friday, January 08, 2027 08:30 AM Employment Situation for December 2026";
+    const schedule = parseBlsScheduleHtml(html);
+    const ics = parseBlsIcs([
+      "BEGIN:VEVENT", "UID:x", "DTSTART;TZID=America/New_York:20270108T083000",
+      "SUMMARY:Employment Situation", "END:VEVENT"
+    ].join("\r\n"));
+    expect(mergeScheduleEvents(schedule, ics)).toHaveLength(2);
+  });
+
+  it("counts upcoming events inside the warning window only", () => {
+    const events = parseBlsScheduleHtml(
+      "Friday, January 08, 2027 08:30 AM Employment Situation for December 2026");
+    expect(upcomingWithin(events, 30, new Date("2026-12-27T00:00:00Z"))).toBe(2);
+    expect(upcomingWithin(events, 30, new Date("2026-11-01T00:00:00Z"))).toBe(0);
+    expect(upcomingWithin([], 30, new Date("2026-12-27T00:00:00Z"))).toBe(0);
+  });
+
+  it("builds 2027 central-bank decision events with DST-correct UTC times", () => {
+    const events = meetingScheduleEvents();
+    expect(events).toHaveLength(31); // Fed 7 + ECB 8 + BoE 8 + BoC 8
+    const byUid = (uid: string) => events.find((e) => e.externalUid === uid);
+    // Fed 14:00 EST = 19:00 UTC; July decision 14:00 EDT = 18:00 UTC.
+    expect(byUid("official-schedule:us-federal-funds-rate:2027-01-27")?.scheduledAt)
+      .toBe("2027-01-27T19:00:00.000Z");
+    expect(byUid("official-schedule:us-federal-funds-rate:2027-07-28")?.scheduledAt)
+      .toBe("2027-07-28T18:00:00.000Z");
+    // No October 2027 FOMC decision (strategy meeting, no policy decision).
+    expect(events.some((e) => e.indicatorSlug === "us-federal-funds-rate"
+      && e.scheduledAt.startsWith("2027-10"))).toBe(false);
+    // ECB 14:15 CET = 13:15 UTC; BoE 12:00 BST = 11:00 UTC; BoC 09:45 EST = 14:45 UTC.
+    expect(byUid("official-schedule:eu-deposit-facility-rate:2027-02-04")?.scheduledAt)
+      .toBe("2027-02-04T13:15:00.000Z");
+    expect(byUid("official-schedule:gb-bank-rate:2027-06-17")?.scheduledAt)
+      .toBe("2027-06-17T11:00:00.000Z");
+    expect(byUid("official-schedule:ca-policy-rate:2027-01-27")?.scheduledAt)
+      .toBe("2027-01-27T14:45:00.000Z");
+    expect(events.every((e) => e.actual === null && e.forecast === null)).toBe(true);
+  });
+
 });

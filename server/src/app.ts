@@ -15,7 +15,7 @@ import { pool, query, queryOne } from "./db.js";
 import { TtlCache } from "./cache.js";
 import { bearerToken, ensureProfile, isAdmin, verifyToken, type AuthUser } from "./auth.js";
 import { allProviders } from "./providers.js";
-import { PgIngestionRepository, ingestionStatus, runAllIngestion } from "./ingestion.js";
+import { PgIngestionRepository, ingestionStatus, runAllIngestion, upcomingEventsSummary } from "./ingestion.js";
 import { signUpload } from "./cloudinary.js";
 import { getDailySignals } from "./signals.js";
 
@@ -165,11 +165,15 @@ export async function buildApp() {
     try {
       await pool.query("select 1");
       const status = await ingestionStatus(providers.map((p) => p.name)).catch(() => []);
+      const upcoming = await upcomingEventsSummary(30).catch(() => null);
       return {
         status: "ok", database: "ok", timestamp: new Date().toISOString(),
         priceFeedConfigured, cloudinaryConfigured,
         ingestion: status,
-        stale: status.some((s) => s.stale)
+        stale: status.some((s) => s.stale),
+        upcomingEvents: upcoming?.upcomingEvents ?? null,
+        nextEventAt: upcoming?.nextEventAt ?? null,
+        warning: upcoming?.warning ?? null
       };
     } catch (error) {
       // Sanitized diagnostic only (pg error code such as 28P01 = password

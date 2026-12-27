@@ -234,9 +234,14 @@ export async function runIngestion(
     else for (const item of payload.news) await repository.upsertNews(item);
     if (!skipRefreshActuals) await repository.refreshActuals();
     const records = payload.events.length + payload.observations.length + payload.news.length;
-    await repository.log(provider.name, "SUCCESS", "Ingestion completed", records, startedAt);
+    // Provider warnings (e.g. schedule feed with zero upcoming releases)
+    // must never be swallowed behind a plain SUCCESS.
+    const message = payload.warnings.length
+      ? `Ingestion completed with warnings: ${payload.warnings.join("; ")}`
+      : "Ingestion completed";
+    await repository.log(provider.name, "SUCCESS", message, records, startedAt);
     cache?.clear();
-    return { provider: provider.name, status: "SUCCESS", recordsProcessed: records, message: "Ingestion completed" };
+    return { provider: provider.name, status: "SUCCESS", recordsProcessed: records, message };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown ingestion error";
     await repository.log(provider.name, "FAILED", message, 0, startedAt).catch(() => undefined);
@@ -364,4 +369,25 @@ export async function ingestionStatus(knownProviders: string[] = []): Promise<Ar
 export async function countEvents(): Promise<number> {
   const row = await queryOne<{ count: string }>("select count(*)::text as count from public.events");
   return Number(row?.count ?? 0);
+}
+
+/** Upcoming calendar coverage for health/daily checks. */
+export async function upcomingEventsSummary(days = 30): Promise<{
+  upcomingEvents: number; nextEventAt: string | null; warning: string | null;
+}> {
+  const row = await queryOne<{ count: string; next_at: Date | null }>(
+    `select count(*)::text as count, min(scheduled_at) as next_at
+     from public.events
+     where status <> 'cancelled' and scheduled_at >= now()
+       and scheduled_at <= now() + ($1 || ' days')::interval`,
+    [String(days)]
+  );
+  const upcomingEvents = Number(row?.count ?? 0);
+  return {
+    upcomingEvents,
+    nextEventAt: row?.next_at ? new Date(row.next_at).toISOString() : null,
+    warning: upcomingEvents === 0
+      ? `NO_UPCOMING_EVENTS: no calendar events scheduled in the next ${days} days`
+      : null
+  };
 }

@@ -124,7 +124,10 @@ export type ProviderNews = z.infer<typeof providerNewsSchema>;
 export const providerPayloadSchema = z.object({
   events: z.array(providerEventSchema),
   observations: z.array(providerObservationSchema),
-  news: z.array(providerNewsSchema)
+  news: z.array(providerNewsSchema),
+  // Non-fatal source problems (e.g. a schedule feed with no upcoming
+  // releases) that must surface in ingestion logs/health, never silently.
+  warnings: z.array(z.string().max(500)).default([])
 });
 export type ProviderPayload = z.infer<typeof providerPayloadSchema>;
 
