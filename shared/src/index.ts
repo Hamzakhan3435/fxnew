@@ -290,3 +290,28 @@ export function buildShareLinks(url: string, title: string): ShareLink[] {
     { label: "Facebook", href: `https://www.facebook.com/sharer/sharer.php?u=${u}` }
   ];
 }
+
+// ------------------------------------------------------- calendar fallback
+export type CalendarEmptyFallback = "none" | "upcoming" | "hint";
+
+export interface CalendarEmptyInput {
+  /** True only for the untouched default view (This Week, no filters). */
+  isDefaultView: boolean;
+  /** Events in the currently selected range/filter combination. */
+  resultCount: number;
+  /** Upcoming events (from now) matching the same filters, if known. */
+  upcomingCount: number;
+}
+
+/**
+ * Decide what an empty calendar shows. Quiet weeks (e.g. late December)
+ * must not make the homepage look broken when real upcoming events exist:
+ * the untouched default view falls back to an "Upcoming events" section,
+ * while explicit filter choices keep an honest empty state plus a
+ * next-event hint. Never invents events: with nothing upcoming either,
+ * the plain empty state stands.
+ */
+export function calendarEmptyFallback(input: CalendarEmptyInput): CalendarEmptyFallback {
+  if (input.resultCount > 0 || input.upcomingCount <= 0) return "none";
+  return input.isDefaultView ? "upcoming" : "hint";
+}

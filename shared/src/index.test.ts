@@ -71,3 +71,26 @@ describe("share links", () => {
     }
   });
 });
+
+import { calendarEmptyFallback } from "./index.js";
+
+describe("calendar empty fallback", () => {
+  it("shows upcoming events on the untouched default view in a quiet week", () => {
+    expect(calendarEmptyFallback({ isDefaultView: true, resultCount: 0, upcomingCount: 79 }))
+      .toBe("upcoming");
+  });
+  it("keeps an honest empty state with a hint for explicit filter choices", () => {
+    expect(calendarEmptyFallback({ isDefaultView: false, resultCount: 0, upcomingCount: 3 }))
+      .toBe("hint");
+  });
+  it("does nothing when the selected range has events", () => {
+    expect(calendarEmptyFallback({ isDefaultView: true, resultCount: 5, upcomingCount: 79 }))
+      .toBe("none");
+  });
+  it("does nothing when there are no upcoming events either", () => {
+    expect(calendarEmptyFallback({ isDefaultView: true, resultCount: 0, upcomingCount: 0 }))
+      .toBe("none");
+    expect(calendarEmptyFallback({ isDefaultView: false, resultCount: 0, upcomingCount: 0 }))
+      .toBe("none");
+  });
+});
