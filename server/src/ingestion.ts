@@ -291,10 +291,28 @@ export async function runAllIngestion(
       "select pg_try_advisory_lock(727272) as locked");
     if (!lock.rows[0]?.locked) {
       lockClient.release();
-      return providers.map((provider) => ({
-        provider: provider.name, status: "SKIPPED" as const, recordsProcessed: 0,
-        message: "Another instance is already ingesting"
-      }));
+      // A frozen container can hold the advisory lock long after its run
+      // stopped progressing. Lightweight idempotent providers (official
+      // meeting schedules: one bulk upsert, no network) still run so the
+      // calendar cannot stay empty behind a stale lock.
+      const results: IngestionResult[] = [];
+      for (const provider of providers) {
+        if (provider.runWithoutLock) {
+          results.push(await withTimeout(
+            runIngestion(provider, repository, cache, true), PROVIDER_TIMEOUT_MS, provider.name)
+            .catch((error: unknown) => ({
+              provider: provider.name, status: "FAILED" as const, recordsProcessed: 0,
+              message: error instanceof Error ? error.message : "Unknown ingestion error"
+            })));
+        } else {
+          results.push({
+            provider: provider.name, status: "SKIPPED" as const, recordsProcessed: 0,
+            message: "Another instance is already ingesting"
+          });
+        }
+      }
+      cache?.clear();
+      return results;
     }
   } catch {
     lockClient?.release();

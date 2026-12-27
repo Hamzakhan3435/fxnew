@@ -15,6 +15,10 @@ import { config } from "./config.js";
  */
 export interface EconomicDataProvider {
   readonly name: string;
+  /** Lightweight idempotent providers may run even when another instance
+   * holds the ingestion lock (a frozen container can hold it for a long
+   * time, which previously starved the schedule provider entirely). */
+  readonly runWithoutLock?: boolean;
   /** Return null when the provider is not configured (logged as SKIPPED). */
   fetchPayload(): Promise<ProviderPayload | null>;
 }
@@ -812,6 +816,7 @@ export function meetingScheduleEvents(schedules = MEETING_SCHEDULES_2027): Provi
 
 export class OfficialSchedulesProvider implements EconomicDataProvider {
   readonly name = "official-schedules";
+  readonly runWithoutLock = true;
   async fetchPayload(): Promise<ProviderPayload> {
     const payload = empty();
     payload.events = meetingScheduleEvents();
