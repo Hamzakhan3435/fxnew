@@ -240,7 +240,7 @@ export async function runIngestion(
       ? `Ingestion completed with warnings: ${payload.warnings.join("; ")}`
       : "Ingestion completed";
     await repository.log(provider.name, "SUCCESS", message, records, startedAt);
-    cache?.clear();
+    cache?.expireAll();
     return { provider: provider.name, status: "SUCCESS", recordsProcessed: records, message };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown ingestion error";
@@ -311,7 +311,7 @@ export async function runAllIngestion(
           });
         }
       }
-      cache?.clear();
+      cache?.expireAll();
       return results;
     }
   } catch {
@@ -344,7 +344,7 @@ export async function runAllIngestion(
   await Promise.allSettled(workers);
   // One Actual/Previous refresh for the whole run instead of per provider.
   await repository.refreshActuals().catch(() => undefined);
-  cache?.clear();
+  cache?.expireAll();
   return results;
   } finally {
     if (lockClient) {

@@ -144,11 +144,14 @@ export async function buildApp() {
   await app.register(helmet, { contentSecurityPolicy: false });
   await app.register(cors, { origin: config.CORS_ORIGIN.split(",").map((v) => v.trim()) });
   await app.register(rateLimit, { max: 300, timeWindow: "1 minute" });
-  app.addHook("onRequest", async (request) => {
-    if (request.url.startsWith("/api/")) {
-      maybeTriggerIngestion((message) => app.log.info(message));
-    }
-  });
+  // NOTE: ingestion is deliberately NOT triggered by visitor traffic.
+  // On serverless hosting every cold instance has its own throttle state,
+  // so traffic-triggered ingestion meant many instances simultaneously
+  // holding pooler connections (advisory lock + provider writes for up to
+  // the provider timeout), exhausting the Supabase session pooler
+  // (EMAXCONNSESSION pool_size 15) and erroring visitor pages. Ingestion
+  // runs via Vercel Cron (/api/v1/cron/ingest, daily), the container
+  // scheduler, and admin Refresh.
 
   app.setErrorHandler((error, _request, reply) => {
     const maybeZod = error as { name?: string; issues?: unknown };

@@ -20,5 +20,9 @@ export class TtlCache {
   set(key: string, value: unknown): void {
     if (this.ttlMs > 0) this.store.set(key, { value, expiresAt: Date.now() + this.ttlMs });
   }
+  /** Expire everything but retain values for stale-on-error fallback. */
+  expireAll(): void {
+    for (const entry of this.store.values()) entry.expiresAt = 0;
+  }
   clear(): void { this.store.clear(); }
 }

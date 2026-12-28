@@ -13,6 +13,10 @@ describe("TtlCache stale fallback", () => {
       // Expired but retained: public endpoints serve this real payload
       // instead of an error while the database pooler is saturated.
       expect(cache.getStale("events")).toEqual({ data: [1] });
+      cache.set("news", { data: [2] });
+      cache.expireAll();
+      expect(cache.get("news")).toBeUndefined();
+      expect(cache.getStale("news")).toEqual({ data: [2] });
       cache.clear();
       expect(cache.getStale("events")).toBeUndefined();
     } finally {
