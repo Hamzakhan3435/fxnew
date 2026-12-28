@@ -167,19 +167,39 @@ export async function buildApp() {
   // Public read endpoints: fresh cache first; on database failure serve the
   // last real payload for this instance instead of "Internal server error"
   // (pooler saturation is transient and neighbouring requests often work).
+  const inflight = new Map<string, Promise<unknown>>();
   const cachedPublic = async <T>(key: string, load: () => Promise<T>): Promise<T> => {
     const fresh = cache.get<T>(key);
     if (fresh) return fresh;
-    try {
-      const value = await load();
-      cache.set(key, value);
-      return value;
-    } catch (error) {
-      const stale = cache.getStale<T>(key);
-      if (stale) return stale;
-      throw error;
-    }
+    const pending = inflight.get(key) as Promise<T> | undefined;
+    if (pending) return pending;
+    const promise = (async () => {
+      try {
+        const value = await load();
+        cache.set(key, value);
+        return value;
+      } catch (error) {
+        const stale = cache.getStale<T>(key);
+        if (stale) return stale;
+        throw error;
+      } finally {
+        inflight.delete(key);
+      }
+    })();
+    inflight.set(key, promise);
+    return promise;
   };
+
+  // Let the CDN absorb repeat public reads: homepage fires ~12 API
+  // requests, and each origin hit is a serverless instance competing for
+  // the 15-client session pooler. 30s shared cache + stale-while-
+  // revalidate keeps data effectively current for daily official data.
+  app.addHook("onSend", async (request, reply) => {
+    if (request.method !== "GET" || reply.statusCode !== 200) return;
+    if (/^\/api\/v1\/(events|news|indicators|central-bank-rates)(\/|\?|$)/.test(request.url)) {
+      reply.header("cache-control", "public, s-maxage=30, stale-while-revalidate=300");
+    }
+  });
 
   app.get("/api/v1/health", async (_request, reply) => {
     try {
@@ -275,7 +295,8 @@ export async function buildApp() {
     });
     const total = filtered.length;
     const start = (queryParams.page - 1) * queryParams.pageSize;
-    const ingestion = await ingestionStatus().catch(() => []);
+    const ingestion = await cachedPublic("ingestion-status", () => ingestionStatus())
+      .catch(() => [] as Awaited<ReturnType<typeof ingestionStatus>>);
     const result = {
       data: filtered.slice(start, start + queryParams.pageSize),
       pagination: {
