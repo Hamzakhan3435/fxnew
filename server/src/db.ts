@@ -8,18 +8,26 @@ import { config } from "./config.js";
  * RLS policies in the migration protect direct Data API (anon/authenticated)
  * access from browsers.
  */
-export const pool = new pg.Pool({
+const poolOptions = {
   connectionString: config.DATABASE_URL,
-  // Small pool: Supabase session-pooler connections are limited, and several
-  // container instances may run at once. A large pool exhausts the pooler
-  // (XX000) during parallel ingestion.
-  max: 2,
   connectionTimeoutMillis: 10_000,
   idleTimeoutMillis: 10_000,
   ssl: config.DATABASE_URL.includes("supabase.co") || config.DATABASE_URL.includes("sslmode=require")
     ? { rejectUnauthorized: false }
     : undefined
-});
+};
+
+// One connection per instance: the Supabase session pooler allows only
+// pool_size 15 clients total, and serverless hosting runs many instances
+// at once. With max 2 each instance grabbed two session clients and
+// visitor pages errored with EMAXCONNSESSION/XX000 (observed live
+// 2026-12-28). Queries queue briefly inside the instance instead.
+export const pool = new pg.Pool({ ...poolOptions, max: 1 });
+
+// Ingestion's advisory lock needs its own connection, otherwise holding
+// the lock would starve the single query connection. Only the ingesting
+// instance ever opens this second connection.
+export const lockPool = new pg.Pool({ ...poolOptions, max: 1 });
 
 /**
  * Transient database failures worth one more attempt: Supabase pooler

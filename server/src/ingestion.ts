@@ -5,7 +5,7 @@ import {
   type ProviderObservation,
   type ProviderPayload
 } from "@meridian/shared";
-import { pool, query, queryOne } from "./db.js";
+import { lockPool, query, queryOne } from "./db.js";
 import { config } from "./config.js";
 import type { EconomicDataProvider } from "./providers.js";
 import type { TtlCache } from "./cache.js";
@@ -286,7 +286,7 @@ export async function runAllIngestion(
   };
   let lockClient: LockClient | null = null;
   try {
-    lockClient = await (pool.connect() as unknown as Promise<LockClient>);
+    lockClient = await (lockPool.connect() as unknown as Promise<LockClient>);
     const lock = await lockClient.query<{ locked: boolean }>(
       "select pg_try_advisory_lock(727272) as locked");
     if (!lock.rows[0]?.locked) {
