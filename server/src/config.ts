@@ -37,7 +37,7 @@ const schema = z.object({
   VITE_ADSENSE_SLOT_SIDEBAR: optional,
   VITE_ADSENSE_SLOT_INFEED: optional,
   VITE_ADSENSE_SLOT_MOBILE: optional,
-  // Adsterra zone script URLs (the invoke.js URL from the owner's own
+  // Adsterra zone script URLs (the src URL from the owner's own
   // approved publisher account, one per placement). Public by design —
   // they appear in page source. Blank = that placement stays empty.
   VITE_ADSTERRA_HEADER: optional,

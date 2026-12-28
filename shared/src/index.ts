@@ -233,28 +233,40 @@ export function parseAdNetwork(value: string | null | undefined): AdNetwork {
 
 /**
  * An Adsterra zone is configured as the full https script URL from the
- * publisher's own ad code (the invoke.js URL). Only https .js URLs with
- * a real hostname and no embedded credentials are accepted, so a typo or
- * a javascript:/data: value can never become a script tag.
+ * publisher's own ad code. Two formats exist in the wild: the classic
+ * ".../<key>/invoke.js" URL and the newer ".../<number>/<key>" URL with
+ * no file extension (seen in the publisher dashboard 2026-12-28). Only
+ * https URLs in one of those shapes, with a real hostname and no
+ * embedded credentials, are accepted, so a typo or a javascript:/data:
+ * value can never become a script tag.
  */
 export function isValidAdScriptUrl(value: string | null | undefined): value is string {
   if (!value) return false;
   try {
     const url = new URL(value.trim());
-    return url.protocol === "https:"
-      && url.hostname.includes(".")
-      && !url.username && !url.password
-      && url.pathname.toLowerCase().endsWith(".js");
+    if (url.protocol !== "https:" || !url.hostname.includes(".")
+      || url.username || url.password) return false;
+    const parts = url.pathname.split("/").filter(Boolean);
+    if (url.pathname.toLowerCase().endsWith(".js")) return parts.length >= 2;
+    return parts.length === 2
+      && /^\d+$/.test(parts[0])
+      && /^[a-f0-9]{16,}$/i.test(parts[1]);
   } catch {
     return false;
   }
 }
 
-/** Zone key = path segment before invoke.js in an Adsterra script URL. */
+/**
+ * Zone key from an Adsterra script URL: the segment before invoke.js in
+ * the classic format, or the final segment in the newer format.
+ */
 export function adsterraZoneKey(scriptUrl: string): string | null {
   try {
     const parts = new URL(scriptUrl).pathname.split("/").filter(Boolean);
-    return parts.length >= 2 ? parts[parts.length - 2] : null;
+    if (parts.length < 2) return null;
+    return parts[parts.length - 1].toLowerCase().endsWith(".js")
+      ? parts[parts.length - 2]
+      : parts[parts.length - 1];
   } catch {
     return null;
   }

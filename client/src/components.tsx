@@ -102,7 +102,7 @@ export function AdSlot({ position, className = "" }: { position: AdPosition; cla
       }
       return;
     }
-    // Adsterra: append the zone's own invoke.js inside this slot's
+    // Adsterra: append the zone's own script inside this slot's
     // container, once. Banner zones read window.atOptions (key + size);
     // native zones render into their container element.
     const container = containerRef.current;

@@ -59,6 +59,15 @@ describe("ad gating", () => {
     expect(isValidAdScriptUrl("")).toBe(false);
     expect(adsterraZoneKey(zone)).toBe("abc123");
   });
+  it("accepts the newer extensionless Adsterra script URL format", () => {
+    const modern = "https://cdn.example.org/22/0123456789abcdef0123456789abcdef";
+    expect(isValidAdScriptUrl(modern)).toBe(true);
+    expect(adsterraZoneKey(modern)).toBe("0123456789abcdef0123456789abcdef");
+    expect(shouldLoadAd({ enabled: true, consent: true, network: "adsterra", adsterraScriptUrl: modern })).toBe(true);
+    expect(isValidAdScriptUrl("https://cdn.example.org/22/not-a-key")).toBe(false);
+    expect(isValidAdScriptUrl("https://cdn.example.org/abc/0123456789abcdef0123456789abcdef")).toBe(false);
+    expect(isValidAdScriptUrl("http://cdn.example.org/22/0123456789abcdef0123456789abcdef")).toBe(false);
+  });
 });
 
 describe("share links", () => {

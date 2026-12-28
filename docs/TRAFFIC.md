@@ -67,11 +67,11 @@ publisher Terms via https://beta.publishers.adsterra.com/api/legal-documents/4
 ### Enabling Adsterra (owner steps)
 
 1. Sign up as a publisher at adsterra.com, confirm email, add the website
-   (full `https://` URL, category e.g. News), wait for approval.
+   (bare domain without `https://`, category Other if no finance/news option), wait for approval.
 2. Create zones matching the site's placements: header 728×90, sidebar
    300×250, in-feed 468×60, mobile 320×50, plus one native banner.
    Leave "BOOST CPM" off; enable category filters.
-3. For each zone, copy the **script URL** from its code (the `invoke.js`
+3. For each zone, copy the **script URL** from its code (the `src=` link; newer codes end in `/<number>/<key>` with no `invoke.js`
    URL). For the native banner also note the container element id if the
    code includes one.
 4. In Vercel → project → Settings → Environment Variables (Production) set:
