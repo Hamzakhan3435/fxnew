@@ -11,7 +11,7 @@ import {
   type AlertPreferenceDTO, type EventDTO, type IndicatorDTO, type NewsDTO
 } from "@meridian/shared";
 import { cloudinaryConfigured, config, priceFeedConfigured } from "./config.js";
-import { pool, query, queryOne } from "./db.js";
+import { query, queryOne } from "./db.js";
 import { TtlCache } from "./cache.js";
 import { bearerToken, ensureProfile, isAdmin, verifyToken, type AuthUser } from "./auth.js";
 import { allProviders } from "./providers.js";
@@ -163,7 +163,9 @@ export async function buildApp() {
 
   app.get("/api/v1/health", async (_request, reply) => {
     try {
-      await pool.query("select 1");
+      // Via query() so a transient pooler failure is retried before health
+      // reports the database unavailable.
+      await query("select 1");
       const status = await ingestionStatus(providers.map((p) => p.name)).catch(() => []);
       const upcoming = await upcomingEventsSummary(30).catch(() => null);
       return {
