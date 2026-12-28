@@ -15,7 +15,7 @@ export const pool = new pg.Pool({
   // (XX000) during parallel ingestion.
   max: 2,
   connectionTimeoutMillis: 10_000,
-  idleTimeoutMillis: 30_000,
+  idleTimeoutMillis: 10_000,
   ssl: config.DATABASE_URL.includes("supabase.co") || config.DATABASE_URL.includes("sslmode=require")
     ? { rejectUnauthorized: false }
     : undefined
@@ -75,7 +75,9 @@ export async function query<T extends pg.QueryResultRow = pg.QueryResultRow>(
   // A single transient pooler failure previously surfaced to visitors as
   // "Internal server error" on individual homepage cards/news pages while
   // neighbouring requests succeeded. Retrying reads briefly rides it out.
-  return isReadQuery(text) ? retryTransient(run) : run();
+  // One retry only: under pooler saturation (EMAXCONNSESSION, pool_size 15
+  // in session mode) aggressive retries add to the congestion.
+  return isReadQuery(text) ? retryTransient(run, 2, [600]) : run();
 }
 
 export async function queryOne<T extends pg.QueryResultRow = pg.QueryResultRow>(

@@ -161,6 +161,23 @@ export async function buildApp() {
       status === 500 ? "Internal server error" : error.message);
   });
 
+  // Public read endpoints: fresh cache first; on database failure serve the
+  // last real payload for this instance instead of "Internal server error"
+  // (pooler saturation is transient and neighbouring requests often work).
+  const cachedPublic = async <T>(key: string, load: () => Promise<T>): Promise<T> => {
+    const fresh = cache.get<T>(key);
+    if (fresh) return fresh;
+    try {
+      const value = await load();
+      cache.set(key, value);
+      return value;
+    } catch (error) {
+      const stale = cache.getStale<T>(key);
+      if (stale) return stale;
+      throw error;
+    }
+  };
+
   app.get("/api/v1/health", async (_request, reply) => {
     try {
       // Via query() so a transient pooler failure is retried before health
@@ -232,6 +249,7 @@ export async function buildApp() {
     const cacheKey = `events:${JSON.stringify(queryParams)}`;
     const cached = cache.get<object>(cacheKey);
     if (cached) return cached;
+    try {
     const conditions: string[] = ["e.status <> 'cancelled'"];
     const params: unknown[] = [];
     const add = (condition: string, value: unknown) => {
@@ -266,6 +284,11 @@ export async function buildApp() {
     };
     cache.set(cacheKey, result);
     return result;
+    } catch (error) {
+      const stale = cache.getStale<object>(cacheKey);
+      if (stale) return stale;
+      throw error;
+    }
   });
 
   app.get("/api/v1/events/:id", async (request, reply) => {
@@ -322,11 +345,12 @@ export async function buildApp() {
     whyItMatters: row.why_it_matters, sourceName: row.source_name, sourceUrl: row.source_url
   });
 
-  app.get("/api/v1/indicators", async () => {
-    const rows = await query<IndicatorRow>(
-      `select ${indicatorColumns} from public.indicators order by currency_code, name`);
-    return { data: rows.map(toIndicatorDTO) };
-  });
+  app.get("/api/v1/indicators", async () =>
+    cachedPublic("indicators", async () => {
+      const rows = await query<IndicatorRow>(
+        `select ${indicatorColumns} from public.indicators order by currency_code, name`);
+      return { data: rows.map(toIndicatorDTO) };
+    }));
 
   app.get("/api/v1/indicators/:slug", async (request, reply) => {
     const { slug } = z.object({ slug: z.string().max(120) }).parse(request.params);
@@ -339,26 +363,37 @@ export async function buildApp() {
 
   app.get("/api/v1/indicators/:slug/history", async (request, reply) => {
     const { slug } = z.object({ slug: z.string().max(120) }).parse(request.params);
-    const indicator = await queryOne<{
-      slug: string; name: string; currency_code: string; unit: string; source_name: string;
-    }>("select slug, name, currency_code, unit, source_name from public.indicators where slug = $1", [slug]);
-    if (!indicator) return fail(reply, 404, "NOT_FOUND", "Indicator not found");
-    const rows = await query<{ period: string; period_start: string; value: string }>(
-      `select o.period, o.period_start::text as period_start, o.value::text as value
-       from public.indicator_observations o
-       join public.indicators i on i.id = o.indicator_id
-       where i.slug = $1 order by o.period_start asc limit 240`, [slug]);
-    return {
-      data: rows.map((row) => ({
-        period: row.period, periodStart: String(row.period_start).slice(0, 10),
-        value: Number(row.value), forecast: null, priceReactionPips: null
-      })),
-      indicator: {
-        slug: indicator.slug, name: indicator.name,
-        currency: indicator.currency_code, unit: indicator.unit,
-        sourceName: indicator.source_name
-      }
-    };
+    // One query instead of two: homepage renders six of these cards in
+    // parallel, and every extra query competes for the small pooler budget.
+    const result = await cachedPublic(`indicator-history:${slug}`, async () => {
+      const rows = await query<{
+        slug: string; name: string; currency_code: string; unit: string; source_name: string;
+        period: string | null; period_start: string | null; value: string | null;
+      }>(
+        `select i.slug, i.name, i.currency_code, i.unit, i.source_name,
+                o.period, o.period_start::text as period_start, o.value::text as value
+         from public.indicators i
+         left join public.indicator_observations o on o.indicator_id = i.id
+         where i.slug = $1 order by o.period_start asc limit 240`, [slug]);
+      const indicator = rows[0];
+      if (!indicator) return null;
+      return {
+        data: rows
+          .filter((row) => row.period !== null && row.period_start !== null && row.value !== null)
+          .map((row) => ({
+            period: row.period as string,
+            periodStart: String(row.period_start).slice(0, 10),
+            value: Number(row.value), forecast: null, priceReactionPips: null
+          })),
+        indicator: {
+          slug: indicator.slug, name: indicator.name,
+          currency: indicator.currency_code, unit: indicator.unit,
+          sourceName: indicator.source_name
+        }
+      };
+    });
+    if (!result) return fail(reply, 404, "NOT_FOUND", "Indicator not found");
+    return result;
   });
 
   app.get("/api/v1/news", async (request) => {
@@ -367,21 +402,25 @@ export async function buildApp() {
       page: z.coerce.number().int().min(1).default(1),
       pageSize: z.coerce.number().int().min(1).max(100).default(20)
     }).parse(request.query);
-    const where = queryParams.currency
-      ? "where status = 'published' and $1 = any(currencies)" : "where status = 'published'";
-    const params = queryParams.currency ? [queryParams.currency] : [];
-    const rows = await query<NewsRow>(
-      `select id, title, summary, body, source_name, source_url, image_url, currencies, published_at
-       from public.news_items ${where} order by published_at desc limit $${params.length + 1} offset $${params.length + 2}`,
-      [...params, queryParams.pageSize, (queryParams.page - 1) * queryParams.pageSize]
-    );
-    const count = await queryOne<{ count: string }>(
-      `select count(*)::text as count from public.news_items ${where}`, params
-    );
-    return {
-      data: rows.map(toNewsDTO),
-      pagination: { page: queryParams.page, pageSize: queryParams.pageSize, total: Number(count?.count ?? 0) }
-    };
+    return cachedPublic(`news:${JSON.stringify(queryParams)}`, async () => {
+      const where = queryParams.currency
+        ? "where status = 'published' and $1 = any(currencies)" : "where status = 'published'";
+      const params = queryParams.currency ? [queryParams.currency] : [];
+      // Single query with window count instead of a second count query.
+      const rows = await query<NewsRow & { total_count: string }>(
+        `select id, title, summary, body, source_name, source_url, image_url, currencies, published_at,
+                count(*) over ()::text as total_count
+         from public.news_items ${where} order by published_at desc limit $${params.length + 1} offset $${params.length + 2}`,
+        [...params, queryParams.pageSize, (queryParams.page - 1) * queryParams.pageSize]
+      );
+      return {
+        data: rows.map(toNewsDTO),
+        pagination: {
+          page: queryParams.page, pageSize: queryParams.pageSize,
+          total: Number(rows[0]?.total_count ?? 0)
+        }
+      };
+    });
   });
 
   // Daily educational bias from ECB reference rates + Fed H.10 (see
