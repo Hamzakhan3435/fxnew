@@ -220,8 +220,8 @@ function StaticPage({ title, children }: { title: string; children: React.ReactN
 export function AboutPage() {
   return (
     <StaticPage title="About Meridian FX">
-      <p>Meridian FX is an independent economic calendar and market-news tool for forex traders. It tracks scheduled releases across major currencies, compares actual values with forecasts, and shows how related currency pairs reacted historically.</p>
-      <p>Calendar values come from official public sources (such as the BLS, BEA, Federal Reserve, Eurostat and the ECB) or are entered by our editors with the source shown. Where no licensed consensus forecast is available, Forecast shows "—" rather than an invented number.</p>
+      <p>Meridian FX is an independent economic calendar and market-news tool for forex traders. It tracks scheduled releases and central-bank decisions across nine major currencies (USD, EUR, GBP, JPY, AUD, NZD, CAD, CHF and CNY), compares actual values with previous values, and publishes transparent, rule-based daily signals derived from official reference rates.</p>
+      <p>Calendar values come from official public sources (such as the BLS, Federal Reserve, Eurostat, the ECB, the Bank of England, the Bank of Canada and the BIS) or are entered by our editors with the source shown. Where no licensed consensus forecast is available, Forecast shows "—" rather than an invented number.</p>
     </StaticPage>
   );
 }
@@ -230,7 +230,7 @@ export function PrivacyPage() {
   return (
     <StaticPage title="Privacy Policy">
       <p>Accounts are provided by Supabase Auth. We store your email, watchlist and alert preferences so the service works across devices, and we do not sell personal information. Images are stored and delivered by Cloudinary.</p>
-      <p>With your consent, cookies may be used for analytics and advertising, including Google AdSense. AdSense approval is required and not guaranteed. Visitors in some regions need a Google-certified consent management platform before personalised advertising can run; the site operator must enable one where required.</p>
+      <p>With your consent, cookies may be used for analytics and advertising. Advertising on this site is provided by Adsterra (and may in future include Google AdSense); these partners may use cookies and similar technologies to serve and measure ads, subject to their own privacy policies. No advertising script loads before you give cookie consent. Visitors in some regions need a certified consent management platform before personalised advertising can run; the site operator must enable one where required.</p>
       <p>You can withdraw cookie consent at any time by clearing this site's browser storage. Contact us via the <Link className="underline" to="/contact">Contact page</Link> with privacy questions.</p>
     </StaticPage>
   );
@@ -248,8 +248,8 @@ export function TermsPage() {
 export function ContactPage() {
   return (
     <StaticPage title="Contact">
-      <p>Questions, corrections, or data-licensing enquiries: email <a className="underline" href="mailto:hello@example.com">hello@example.com</a> (replace with the operator's real address before launch).</p>
-      <p>We aim to respond within two business days.</p>
+      <p>Questions, corrections, or data-licensing enquiries are welcome. A public contact email address is being set up and will be published on this page shortly.</p>
+      <p>We aim to respond within two business days once the address is live.</p>
     </StaticPage>
   );
 }
