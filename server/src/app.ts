@@ -899,7 +899,7 @@ export async function buildApp() {
       },
       "/learn": {
         title: "Learn — Forex Guides & FAQ — Meridian FX",
-        description: "Original guides: reading the economic calendar, moving averages, RSI, central bank rates, order flow and risk basics.",
+        description: "Original guides: reading the economic calendar, moving averages, RSI, central bank rates, order flow, ICT/SMC market structure (BOS, CHoCH, fake breaks) and risk basics.",
         body: "<h1>Learn</h1><p>Original plain-English forex guides and FAQ by Meridian FX. Educational only.</p>"
       }
     };

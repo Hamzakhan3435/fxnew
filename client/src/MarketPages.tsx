@@ -261,6 +261,16 @@ const GUIDES: Array<{ title: string; body: string[] }> = [
     ]
   },
   {
+    title: "Market structure (ICT/SMC basics): BOS, CHoCH and fake breaks",
+    body: [
+      "Market structure is simply the overall direction price is travelling in. Higher highs with higher lows describe a bullish structure; lower highs with lower lows describe a bearish one. When price breaks the previous swing high and closes above it, traders call that a Break of Structure (BOS) to the upside; a close below the previous swing low is a BOS to the downside. Structure comes first — any trade idea built against it is fighting the prevailing direction.",
+      "Not every break is real. Before trusting one, check three things: did the candle body close beyond the level, or did only a wick poke through? After the break, does price retest and respect the old level, or does it fall straight back inside? And was a high-impact news release printing at the time? News spikes routinely distort structure for a few minutes, which is why checking the economic calendar first is part of the method, not an optional extra.",
+      "A Change of Character (CHoCH) is the first warning that direction may be turning: in a bullish structure, price breaks the previous higher low for the first time (or the previous lower high in a bearish structure). A CHoCH is not proof the trend has ended — it is a signal to stop assuming continuation and start looking for confirmation from the other side.",
+      "Structure analysis works best alongside the calendar. Before a session, note which currencies have high-impact releases, read Previous and (where available) Forecast, and after the release compare Actual with expectations — that surprise gap is often what drives the sharp move that breaks or confirms structure.",
+      "Common mistakes: calling every small break a BOS (keep swing points clear and consistent), planning structure trades into scheduled news, and having no invalidation — decide in advance which level, if broken, proves your reading wrong. This guide is educational only, not financial advice, and no structure method guarantees profit."
+    ]
+  },
+  {
     title: "Risk basics every beginner should know",
     body: [
       "Leverage magnifies losses as well as gains, and most retail forex accounts lose money. Never trade money you cannot afford to lose, and treat any signal — including ours — as one input among many, never as an instruction.",
@@ -271,7 +281,7 @@ const GUIDES: Array<{ title: string; body: string[] }> = [
 
 export function LearnPage() {
   usePageTitle("Learn — Forex Guides & FAQ",
-    "Original Meridian FX guides: reading the economic calendar, moving averages, RSI, central bank rates, order flow and risk basics.");
+    "Original Meridian FX guides: reading the economic calendar, moving averages, RSI, central bank rates, order flow, ICT/SMC market structure and risk basics.");
   return (
     <section aria-label="Learn" className="space-y-5">
       <div>
