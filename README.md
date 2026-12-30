@@ -104,9 +104,17 @@ where email = 'you@example.com';
 -- then sign out and back in so the JWT carries the role
 ```
 
-Admin panel: `/admin` (add/correct events + manual forecasts, publish original
-news, Cloudinary signed image upload, manual data refresh). Admin role is enforced
-on the server from the verified Supabase JWT (`app_metadata.role`) or `profiles.role`.
+Admin panel: `/admin` with tabs — Overview (real counts, next event, latest
+news, ads/database status), Data & Ingestion (provider status + recent logs,
+manual refresh), Events (search/filter/pagination, add/edit/delete, bulk
+delete, CSV export, manual forecasts labeled), News (search/filter by
+source/currency/status, publish/edit/delete incl. drafts, Cloudinary signed
+image upload, bulk delete, CSV/JSON export), Indicators (latest observation,
+add/edit/delete), Users (registered accounts, email-confirmed/last sign-in,
+role change with self-demote protection), and System (read-only configured/
+not-configured checks — secret values are never shown — plus SEO links).
+Admin role is enforced on the server from the verified Supabase JWT
+(`app_metadata.role`) or `profiles.role` on every admin route.
 
 ## API (`/api/v1`)
 
@@ -114,6 +122,10 @@ on the server from the verified Supabase JWT (`app_metadata.role`) or `profiles.
 `GET events/:id` · `GET events/:id/history` · `GET indicators[/:slug]` · `GET indicators/:slug/history` ·
 `GET news` · `GET/POST/DELETE watchlist` (auth) · `GET/PUT alerts` (auth) ·
 `GET me` · `POST/PUT/DELETE admin/events[/:id]` · `POST/PUT/DELETE admin/news[/:id]` ·
+`GET admin/overview|ingestion|events|news|indicators|users|system` (admin) ·
+`GET admin/events/export.csv` · `GET admin/news/export?format=csv|json` ·
+`POST admin/events/bulk-delete` · `POST admin/news/bulk-delete` ·
+`POST/PUT/DELETE admin/indicators[/:slug]` · `PUT admin/users/:id/role` ·
 `POST admin/uploads/sign` · `POST admin/refresh` (admin, rate-limited) · `GET health` ·
 `GET signals` (daily educational bias + currency strength) · `GET central-bank-rates` ·
 `GET public-config` + `/config.js` (Supabase URL + publishable key only, for container login).

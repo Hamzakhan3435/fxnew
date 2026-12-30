@@ -17,6 +17,7 @@ import { bearerToken, ensureProfile, isAdmin, verifyToken, type AuthUser } from 
 import { allProviders } from "./providers.js";
 import { PgIngestionRepository, ingestionStatus, runAllIngestion, upcomingEventsSummary } from "./ingestion.js";
 import { signUpload } from "./cloudinary.js";
+import { registerAdminRoutes } from "./admin.js";
 import { getDailySignals } from "./signals.js";
 
 export const cache = new TtlCache(config.CACHE_TTL_SECONDS * 1000);
@@ -585,6 +586,24 @@ export async function buildApp() {
     }
     return user;
   }
+
+  // Admin A-to-Z: overview, ingestion, managers, users, system (admin.ts).
+  registerAdminRoutes(app, {
+    requireAdmin,
+    clearCache: () => cache.clear(),
+    providerNames: providers.map((p) => p.name),
+    ads: () => {
+      const pub = publicConfig();
+      return {
+        adsEnabled: pub.adsEnabled,
+        adNetwork: pub.adNetwork,
+        zonesConfigured: Object.fromEntries(
+          Object.entries(pub.adsterraZones).map(([key, value]) => [key, value !== null])
+        ),
+        adsenseConfigured: pub.adsenseClientId !== null
+      };
+    }
+  });
 
   app.post("/api/v1/admin/events", async (request, reply) => {
     const user = await requireAdmin(request, reply);
