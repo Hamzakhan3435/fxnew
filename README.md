@@ -179,6 +179,17 @@ tier to start, domain ~US$10–15/yr, AdSense free to apply. BLS/BEA keys are fr
    confirmation links redirect to the default `http://localhost:3000` and fail.
    The app also passes `emailRedirectTo` on sign-up/resend and shows hash-link
    errors on `/auth` with a resend option.
+   Access model (owner request 2026-12-30): the homepage calendar is a free
+   live demo with real official data; News, Signals, Markets, Learn,
+   Indicators, event pages, Watchlist and Admin first show sign-in /
+   create-account, then open the requested page after login. Legal/static
+   pages stay public. Sign-up confirms by email link; the auth screen also
+   accepts the 6-digit email code (`verifyOtp` type `signup`) when the
+   Supabase "Confirm signup" email template includes `{{ .Token }}`
+   (Authentication -> Email Templates -> Confirm signup; add a line such as
+   "Your confirmation code is {{ .Token }}"). Without that template line the
+   email contains only the link, which also confirms the account. SMS codes
+   are not enabled: they need a paid SMS provider account.
 3. Create a Cloudinary account; note cloud name/API key/secret (server env only).
 4. Register free BLS and BEA API keys (optional but recommended).
 5. Push this repo to GitHub; create a Render **Web Service** (Docker runtime).

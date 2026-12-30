@@ -103,3 +103,34 @@ describe("calendar empty fallback", () => {
       .toBe("none");
   });
 });
+
+import { isGatedPath, passwordStrength, safeNextPath } from "./index.js";
+
+describe("auth gating (demo-first)", () => {
+  it("gates full sections but keeps demo and legal pages public", () => {
+    for (const path of ["/news", "/signals", "/markets", "/learn", "/watchlist",
+      "/indicators", "/indicators/us-cpi-mm", "/events/abc", "/admin"]) {
+      expect(isGatedPath(path)).toBe(true);
+    }
+    for (const path of ["/", "/auth", "/about", "/privacy", "/terms", "/contact", "/disclaimer"]) {
+      expect(isGatedPath(path)).toBe(false);
+    }
+    expect(isGatedPath("/newsroom")).toBe(false);
+  });
+  it("only allows same-site post-login destinations", () => {
+    expect(safeNextPath("/news")).toBe("/news");
+    expect(safeNextPath("/indicators/us-cpi-mm")).toBe("/indicators/us-cpi-mm");
+    expect(safeNextPath("https://evil.example/phish")).toBe("/watchlist");
+    expect(safeNextPath("//evil.example")).toBe("/watchlist");
+    expect(safeNextPath("/\\evil.example")).toBe("/watchlist");
+    expect(safeNextPath("/auth")).toBe("/watchlist");
+    expect(safeNextPath(null)).toBe("/watchlist");
+    expect(safeNextPath(undefined)).toBe("/watchlist");
+  });
+  it("rates password strength honestly", () => {
+    expect(passwordStrength("").score).toBe(0);
+    expect(passwordStrength("short").label).toBe("Too short");
+    expect(passwordStrength("password").score).toBeLessThan(3);
+    expect(passwordStrength("Correct-Horse9!Battery").label).toBe("Strong");
+  });
+});

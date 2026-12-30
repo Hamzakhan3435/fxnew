@@ -8,7 +8,8 @@ import {
   AboutPage, ContactPage, DisclaimerPage, NewsPage, NotFoundPage,
   PrivacyPage, TermsPage, WatchlistPage
 } from "./Pages";
-import { AdminPage, AuthPage, EventPage, IndicatorPage, IndicatorsPage } from "./ExtraPages";
+import { AdminPage, EventPage, IndicatorPage, IndicatorsPage } from "./ExtraPages";
+import { AuthPage, AuthProvider, RequireAuth } from "./Auth";
 import { LearnPage, MarketsPage, SignalsPage } from "./MarketPages";
 
 /** Browser notifications for watched events, only while the app is open and permission is granted. */
@@ -56,20 +57,21 @@ export default function App() {
     document.head.appendChild(script);
   }, []);
   return (
+    <AuthProvider>
     <Layout>
       <AlertWatcher />
       <Routes>
         <Route path="/" element={<CalendarPage />} />
-        <Route path="/news" element={<NewsPage />} />
-        <Route path="/signals" element={<SignalsPage />} />
-        <Route path="/markets" element={<MarketsPage />} />
-        <Route path="/learn" element={<LearnPage />} />
-        <Route path="/watchlist" element={<WatchlistPage />} />
+        <Route path="/news" element={<RequireAuth section="News"><NewsPage /></RequireAuth>} />
+        <Route path="/signals" element={<RequireAuth section="Daily Signals"><SignalsPage /></RequireAuth>} />
+        <Route path="/markets" element={<RequireAuth section="Market Overview"><MarketsPage /></RequireAuth>} />
+        <Route path="/learn" element={<RequireAuth section="Learn guides"><LearnPage /></RequireAuth>} />
+        <Route path="/watchlist" element={<RequireAuth section="your Watchlist"><WatchlistPage /></RequireAuth>} />
         <Route path="/auth" element={<AuthPage />} />
-        <Route path="/admin" element={<AdminPage />} />
-        <Route path="/indicators" element={<IndicatorsPage />} />
-        <Route path="/indicators/:slug" element={<IndicatorPage />} />
-        <Route path="/events/:id" element={<EventPage />} />
+        <Route path="/admin" element={<RequireAuth section="Admin"><AdminPage /></RequireAuth>} />
+        <Route path="/indicators" element={<RequireAuth section="Indicators"><IndicatorsPage /></RequireAuth>} />
+        <Route path="/indicators/:slug" element={<RequireAuth section="this indicator"><IndicatorPage /></RequireAuth>} />
+        <Route path="/events/:id" element={<RequireAuth section="this event"><EventPage /></RequireAuth>} />
         <Route path="/about" element={<AboutPage />} />
         <Route path="/privacy" element={<PrivacyPage />} />
         <Route path="/terms" element={<TermsPage />} />
@@ -78,5 +80,6 @@ export default function App() {
         <Route path="*" element={<NotFoundPage />} />
       </Routes>
     </Layout>
+    </AuthProvider>
   );
 }

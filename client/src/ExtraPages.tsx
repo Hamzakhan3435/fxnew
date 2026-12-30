@@ -1,123 +1,13 @@
-import { useEffect, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { useState } from "react";
+import { Link, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CURRENCIES, IMPACTS, formatValue } from "@meridian/shared";
 import { api, type AdminEventInput, type AdminNewsInput } from "./api";
-import { supabase, supabaseConfigured } from "./supabase";
 import { EmptyState, ErrorState, ImpactBadge, LoadingState, ShareButtons } from "./components";
 import { formatDateTime, usePageTitle } from "./utils";
 
 const inputClass = "mt-1 min-h-11 w-full rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-600 dark:bg-slate-800";
 const labelClass = "block text-sm font-medium";
-
-export function AuthPage() {
-  usePageTitle("Sign in", "Sign in to Meridian FX to save your watchlist and alerts.");
-  const navigate = useNavigate();
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [mode, setMode] = useState<"signin" | "signup">("signin");
-  const [message, setMessage] = useState<string | null>(null);
-  const [userEmail, setUserEmail] = useState<string | null>(null);
-
-  useEffect(() => {
-    // Supabase confirmation/recovery links can land here with an error in
-    // the URL hash (e.g. expired link). Show it clearly instead of silently
-    // presenting a signed-out page.
-    if (window.location.hash.includes("error")) {
-      const params = new URLSearchParams(window.location.hash.replace(/^#/, ""));
-      const description = params.get("error_description")?.replace(/\+/g, " ");
-      setMessage(description
-        ? `Email link problem: ${description}. Request a new confirmation email below, or sign in if your account is already confirmed.`
-        : "That email link is invalid or expired. Request a new confirmation email below, or sign in if your account is already confirmed.");
-      window.history.replaceState(null, "", window.location.pathname);
-    }
-    if (!supabase) return;
-    void supabase.auth.getSession().then(({ data }) => setUserEmail(data.session?.user.email ?? null));
-    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUserEmail(session?.user.email ?? null);
-    });
-    return () => data.subscription.unsubscribe();
-  }, []);
-
-  if (!supabaseConfigured || !supabase) {
-    return (
-      <section className="mx-auto max-w-md rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 sm:p-6">
-        <h1 className="text-xl font-bold">Sign in unavailable</h1>
-        <p className="mt-2 text-sm">Supabase Auth is not configured for this deployment yet
-          (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY).</p>
-      </section>
-    );
-  }
-
-  const client = supabase;
-  const submit = async (event: React.FormEvent) => {
-    event.preventDefault();
-    setMessage(null);
-    const result = mode === "signin"
-      ? await client.auth.signInWithPassword({ email, password })
-      : await client.auth.signUp({
-          email, password,
-          // Confirmation links must return to this site, not the Supabase
-          // dashboard default (localhost). The origin must also be allowed
-          // in Supabase Authentication -> URL Configuration.
-          options: { emailRedirectTo: `${window.location.origin}/auth` }
-        });
-    if (result.error) {
-      setMessage(result.error.message);
-    } else if (mode === "signup" && !result.data.session) {
-      setMessage("Account created. Check your email to confirm, then sign in.");
-    } else {
-      navigate("/watchlist");
-    }
-  };
-
-  return (
-    <section className="mx-auto max-w-md rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 sm:p-6">
-      <h1 className="text-xl font-bold">{mode === "signin" ? "Sign in" : "Create account"}</h1>
-      {userEmail ? (
-        <div className="mt-4 space-y-3 text-sm">
-          <p>Signed in as <strong>{userEmail}</strong>.</p>
-          <button className="min-h-11 rounded-lg border border-slate-300 px-4 py-2 dark:border-slate-600"
-            onClick={() => void client.auth.signOut()}>
-            Sign out
-          </button>
-        </div>
-      ) : (
-        <form className="mt-4 space-y-4" onSubmit={(e) => void submit(e)}>
-          <label className={labelClass}>Email
-            <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)}
-              className={inputClass} autoComplete="email" />
-          </label>
-          <label className={labelClass}>Password
-            <input type="password" required minLength={8} value={password}
-              onChange={(e) => setPassword(e.target.value)} className={inputClass}
-              autoComplete={mode === "signin" ? "current-password" : "new-password"} />
-          </label>
-          {message && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{message}</p>}
-          <button className="min-h-11 w-full rounded-lg bg-teal-700 px-4 py-2 font-medium text-white hover:bg-teal-800">
-            {mode === "signin" ? "Sign in" : "Create account"}
-          </button>
-          <button type="button" className="min-h-11 w-full text-sm underline"
-            onClick={() => setMode(mode === "signin" ? "signup" : "signin")}>
-            {mode === "signin" ? "Need an account? Create one" : "Already have an account? Sign in"}
-          </button>
-          <button type="button" className="min-h-11 w-full text-sm underline"
-            onClick={() => {
-              if (!email) { setMessage("Enter your email above first, then resend the confirmation email."); return; }
-              void client.auth.resend({
-                type: "signup", email,
-                options: { emailRedirectTo: `${window.location.origin}/auth` }
-              }).then(({ error }) => setMessage(error
-                ? error.message
-                : "Confirmation email sent again. Check your inbox (and spam folder)."));
-            }}>
-            Resend confirmation email
-          </button>
-        </form>
-      )}
-    </section>
-  );
-}
 
 export function IndicatorsPage() {
   usePageTitle("Economic Indicators", "What each forex economic indicator means and why traders watch it.");

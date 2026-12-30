@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
+import { useAuth } from "./Auth";
 import {
   adsterraZoneKey, buildShareLinks, parseAdNetwork, shouldLoadAd,
   type AdPosition, type Impact
@@ -240,6 +241,7 @@ export function ErrorState({ message, onRetry }: { message: string; onRetry: () 
 }
 
 export function Layout({ children }: { children: ReactNode }) {
+  const { session } = useAuth();
   const [dark, setDark] = useState(() => localStorage.getItem("meridian-theme") === "dark");
   const [menuOpen, setMenuOpen] = useState(false);
   const location = useLocation();
@@ -260,7 +262,7 @@ export function Layout({ children }: { children: ReactNode }) {
       <NavLink to="/learn" className={navClass}>Learn</NavLink>
       <NavLink to="/watchlist" className={navClass}>Watchlist</NavLink>
       <NavLink to="/indicators" className={navClass}>Indicators</NavLink>
-      <NavLink to="/auth" className={navClass}>Sign in</NavLink>
+      <NavLink to="/auth" className={navClass}>{session ? "Account" : "Sign in"}</NavLink>
     </>
   );
 

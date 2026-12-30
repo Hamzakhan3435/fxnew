@@ -8,6 +8,7 @@ import { CURRENCIES, IMPACTS, calendarEmptyFallback, formatValue, type EventDTO 
 import { api } from "./api";
 import { AdSlot, EmptyState, ErrorState, ImpactBadge, LoadingState } from "./components";
 import { Hero, IndicatorCharts, SessionCards, SignalsTeaser, StatsBar } from "./HomeExtras";
+import { DemoBanner } from "./Auth";
 import { TIMEZONES, formatDateKey, formatDateLabel, formatDateTime, formatTime, usePageTitle } from "./utils";
 
 type Preset = "today" | "tomorrow" | "week" | "next-week" | "upcoming" | "custom" | "all";
@@ -110,6 +111,7 @@ export function CalendarPage() {
 
   return (
     <>
+      <DemoBanner />
       <Hero />
       <StatsBar />
       <SessionCards />

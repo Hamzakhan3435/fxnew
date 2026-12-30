@@ -327,3 +327,64 @@ export function calendarEmptyFallback(input: CalendarEmptyInput): CalendarEmptyF
   if (input.resultCount > 0 || input.upcomingCount <= 0) return "none";
   return input.isDefaultView ? "upcoming" : "hint";
 }
+
+// ------------------------------------------------------------ auth gating
+/**
+ * Demo-first access model (owner request 2026-12-30): the homepage calendar
+ * is a public live demo with real official data; full sections ask the
+ * visitor to sign in / create a free account first. Legal/static pages and
+ * the auth page itself always stay public.
+ */
+export const GATED_PATH_PREFIXES = [
+  "/news", "/signals", "/markets", "/learn", "/watchlist", "/indicators", "/events", "/admin"
+] as const;
+
+export function isGatedPath(pathname: string): boolean {
+  return GATED_PATH_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
+  );
+}
+
+/**
+ * Only same-site paths may be used as a post-login destination, so an
+ * attacker-supplied ?next= can never bounce a freshly signed-in user to an
+ * external site. Falls back to the watchlist (the signed-in home).
+ */
+export function safeNextPath(value: string | null | undefined): string {
+  if (!value || !value.startsWith("/") || value.startsWith("//") || value.includes("\\")) {
+    return "/watchlist";
+  }
+  if (value === "/auth" || value.startsWith("/auth?") || value.startsWith("/auth#")) {
+    return "/watchlist";
+  }
+  return value;
+}
+
+export interface PasswordStrength {
+  /** 0 (empty) to 4 (strong). */
+  score: number;
+  label: "Too short" | "Weak" | "Fair" | "Good" | "Strong";
+  hint: string;
+}
+
+/** Honest, local-only password guidance; never sent anywhere. */
+export function passwordStrength(password: string): PasswordStrength {
+  if (password.length < 8) {
+    return { score: password.length === 0 ? 0 : 1, label: "Too short", hint: "Use at least 8 characters." };
+  }
+  let score = 1;
+  if (password.length >= 12) score += 1;
+  if (/[a-z]/.test(password) && /[A-Z]/.test(password)) score += 1;
+  if (/\d/.test(password)) score += 1;
+  if (/[^A-Za-z0-9]/.test(password)) score += 1;
+  score = Math.min(4, score);
+  const labels = ["Too short", "Weak", "Fair", "Good", "Strong"] as const;
+  const hints = [
+    "Use at least 8 characters.",
+    "Add length, numbers or symbols to make it harder to guess.",
+    "Longer passwords with a mix of cases and numbers are stronger.",
+    "Good password. A symbol or extra length makes it even stronger.",
+    "Strong password."
+  ] as const;
+  return { score, label: labels[score], hint: hints[score] };
+}
