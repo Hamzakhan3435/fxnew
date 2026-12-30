@@ -734,55 +734,120 @@ export class BisProvider implements EconomicDataProvider {
 }
 
 // ------------------------------------------------------------ Official news
-export function parseRss(xml: string, sourceName: string, currency: "USD" | "EUR"): ProviderNews[] {
+type NewsCurrency = ProviderNews["currencies"][number];
+
+/**
+ * Parse an official RSS 2.0, RSS 1.0/RDF or Atom feed. Only the headline,
+ * the feed's own short summary (capped at 500 chars) and the original link
+ * are kept — article bodies are never copied or paraphrased.
+ */
+export function parseRss(xml: string, sourceName: string, currency: NewsCurrency): ProviderNews[] {
   const items: ProviderNews[] = [];
+  const seen = new Set<string>();
   const decode = (text: string) => text
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
     .replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"').replace(/&#39;/g, "'").trim();
-  for (const block of xml.split(/<item[ >]/).slice(1)) {
-    const title = decode(/<title>([\s\S]*?)<\/title>/.exec(block)?.[1] ?? "");
-    const link = decode(/<link>([\s\S]*?)<\/link>/.exec(block)?.[1] ?? "");
-    const description = decode(/<description>([\s\S]*?)<\/description>/.exec(block)?.[1] ?? "")
-      .replace(/<[^>]+>/g, "").slice(0, 500);
-    const pubDate = /<pubDate>([\s\S]*?)<\/pubDate>/.exec(block)?.[1]?.trim() ?? "";
-    const published = pubDate ? new Date(pubDate) : null;
+    .replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, code: string) => String.fromCodePoint(Number(code)))
+    .replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  const tag = (block: string, names: string[]) => {
+    for (const name of names) {
+      const value = new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)</${name}>`).exec(block)?.[1];
+      if (value) return decode(value);
+    }
+    return "";
+  };
+  for (const block of xml.split(/<(?:item|entry)[ >]/).slice(1)) {
+    const title = tag(block, ["title"]).slice(0, 500);
+    const link = tag(block, ["link"])
+      || decode(/<link[^>]*href="([^"]+)"/.exec(block)?.[1] ?? "");
+    const description = tag(block, ["description", "summary", "content"]).slice(0, 500);
+    const dateText = tag(block, ["pubDate", "dc:date", "published", "updated"]);
+    const published = dateText ? new Date(dateText) : null;
     if (!title || !link || !published || Number.isNaN(published.getTime())) continue;
+    let sourceUrl: string;
+    try {
+      const parsed = new URL(link);
+      if (parsed.protocol !== "https:") continue;
+      sourceUrl = parsed.toString();
+    } catch { continue; }
+    const externalUid = `rss:${sourceUrl}`;
+    if (seen.has(externalUid)) continue;
+    seen.add(externalUid);
     items.push({
-      externalUid: `rss:${link}`,
+      externalUid,
       title,
       summary: description,
       sourceName,
-      sourceUrl: link,
+      sourceUrl,
       currencies: [currency],
       publishedAt: published.toISOString()
     });
+    if (items.length >= 12) break; // newest items only; feeds are rolling lists
   }
   return items;
 }
 
 /**
- * Official central-bank press feeds. Only headline + short official summary +
- * link are stored (no article republication), with source attribution.
+ * Official press feeds whose published terms allow commercial public
+ * display of headline + short official summary + link with attribution
+ * (verified 2026-12-30):
+ *  - Federal Reserve: U.S. government work, public domain with credit.
+ *  - ECB: reuse with source acknowledgement (existing feed).
+ *  - Bank of Canada: terms permit freely using/copying/distributing website
+ *    content with attribution and indicating changes (logo/banknotes excepted).
+ *  - Reserve Bank of Australia: most website material is CC BY 4.0 with
+ *    attribution (cash-rate/financial-data special terms not used here).
+ *  - Reserve Bank of New Zealand: material may be reproduced with the Bank
+ *    acknowledged as source/copyright owner, accurately and not misleadingly;
+ *    automated access needs the RBNZ-Automated-Agent user-agent format and
+ *    stays far below its 120 requests/hour limit (daily ingestion).
+ *  - U.S. Bureau of Labor Statistics: public-domain releases with credit
+ *    (Employment Situation + CPI feeds only, the releases this site tracks).
+ * Deliberately NOT included (commercial reuse needs prior permission):
+ * Bank of England (personal/internal non-commercial use only), Bank of
+ * Japan (commercial copying excepted), Swiss National Bank (copyrighted
+ * publications non-commercial only). No scraping or paraphrasing of any
+ * commercial news site — Forex Factory/Investing.com/FXStreet included.
  */
+export const OFFICIAL_NEWS_FEEDS: Array<{
+  url: string; source: string; currency: NewsCurrency; userAgent?: string;
+}> = [
+  { url: "https://www.federalreserve.gov/feeds/press_monetary.xml", source: "Board of Governors of the Federal Reserve System", currency: "USD" },
+  { url: "https://www.ecb.europa.eu/rss/press.html", source: "European Central Bank", currency: "EUR" },
+  { url: "https://www.bankofcanada.ca/content_type/press-releases/feed/", source: "Bank of Canada", currency: "CAD" },
+  { url: "https://www.rba.gov.au/rss/rss-cb-media-releases.xml", source: "Reserve Bank of Australia", currency: "AUD" },
+  {
+    url: "https://www.rbnz.govt.nz/feeds/news", source: "Reserve Bank of New Zealand", currency: "NZD",
+    userAgent: "RBNZ-Automated-Agent/MeridianFX/news-ingestion"
+  },
+  { url: "https://www.bls.gov/feed/empsit.rss", source: "U.S. Bureau of Labor Statistics", currency: "USD" },
+  { url: "https://www.bls.gov/feed/cpi.rss", source: "U.S. Bureau of Labor Statistics", currency: "USD" }
+];
+
 export class OfficialNewsProvider implements EconomicDataProvider {
   readonly name = "official-news";
   async fetchPayload(): Promise<ProviderPayload> {
     const payload = empty();
-    const feeds: Array<{ url: string; source: string; currency: "USD" | "EUR" }> = [
-      { url: "https://www.federalreserve.gov/feeds/press_monetary.xml", source: "Board of Governors of the Federal Reserve System", currency: "USD" },
-      { url: "https://www.ecb.europa.eu/rss/press.html", source: "European Central Bank", currency: "EUR" }
-    ];
     const errors: string[] = [];
-    for (const feed of feeds) {
+    const seen = new Set<string>();
+    for (const feed of OFFICIAL_NEWS_FEEDS) {
       try {
-        const response = await fetchWithRetry(feed.url, {});
-        payload.news.push(...parseRss(await response.text(), feed.source, feed.currency));
+        const response = await fetchWithRetry(feed.url, feed.userAgent
+          ? { headers: { "user-agent": feed.userAgent } } : {});
+        for (const item of parseRss(await response.text(), feed.source, feed.currency)) {
+          if (seen.has(item.externalUid)) continue;
+          seen.add(item.externalUid);
+          payload.news.push(item);
+        }
       } catch (error) {
+        // One feed failing must not lose the others or the stored news:
+        // surface it as a warning, keep serving what already loaded.
         errors.push(`${feed.source}: ${error instanceof Error ? error.message : "failed"}`);
       }
     }
     if (payload.news.length === 0 && errors.length) throw new Error(errors.join("; "));
+    payload.warnings.push(...errors.map((e) => `Official news feed failed (${e}); other feeds and stored news keep serving`));
     return providerPayloadSchema.parse(payload);
   }
 }

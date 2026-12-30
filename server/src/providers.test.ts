@@ -156,6 +156,32 @@ describe("official source parsers", () => {
     expect(news).toHaveLength(1);
     expect(news[0].sourceUrl).toContain("federalreserve.gov");
   });
+
+  it("parses RSS 1.0/RDF central-bank feeds (dc:date) and dedupes by link", () => {
+    const xml = `<rdf:RDF><item rdf:about="https://www.bankofcanada.ca/2026/12/example/">
+      <title>Bank of Canada policy announcement</title>
+      <link>https://www.bankofcanada.ca/2026/12/example/</link>
+      <description>Official summary.</description>
+      <dc:date>2026-12-09T09:47:11+00:00</dc:date></item>
+      <item rdf:about="https://www.bankofcanada.ca/2026/12/example/">
+      <title>Duplicate</title><link>https://www.bankofcanada.ca/2026/12/example/</link>
+      <dc:date>2026-12-09T09:47:11+00:00</dc:date></item></rdf:RDF>`;
+    const news = parseRss(xml, "Bank of Canada", "CAD");
+    expect(news).toHaveLength(1);
+    expect(news[0].currencies).toEqual(["CAD"]);
+    expect(news[0].publishedAt).toBe("2026-12-09T09:47:11.000Z");
+  });
+
+  it("parses Atom feeds (BLS) with href links and caps the summary", () => {
+    const xml = `<feed xmlns="http://www.w3.org/2005/Atom"><entry>
+      <title>CPI release</title><link href="https://www.bls.gov/news.release/archives/cpi_example.htm"/>
+      <id>cpi-example</id><content>${"Official summary. ".repeat(60)}</content>
+      <published>2026-12-10T08:00:44-05:00</published></entry></feed>`;
+    const news = parseRss(xml, "U.S. Bureau of Labor Statistics", "USD");
+    expect(news).toHaveLength(1);
+    expect(news[0].sourceUrl).toContain("bls.gov");
+    expect(news[0].summary.length).toBeLessThanOrEqual(500);
+  });
   it("parses the official BLS 2027 schedule page with explicit reference months", () => {
     // Fixture shaped like bls.gov/schedule/2027/home.htm list view.
     const html = `<ul>
