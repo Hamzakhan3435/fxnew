@@ -62,10 +62,10 @@ export default function App() {
       <AlertWatcher />
       <Routes>
         <Route path="/" element={<CalendarPage />} />
-        <Route path="/news" element={<RequireAuth section="News"><NewsPage /></RequireAuth>} />
+        <Route path="/news" element={<NewsPage />} />
         <Route path="/signals" element={<RequireAuth section="Daily Signals"><SignalsPage /></RequireAuth>} />
         <Route path="/markets" element={<RequireAuth section="Market Overview"><MarketsPage /></RequireAuth>} />
-        <Route path="/learn" element={<RequireAuth section="Learn guides"><LearnPage /></RequireAuth>} />
+        <Route path="/learn" element={<LearnPage />} />
         <Route path="/watchlist" element={<RequireAuth section="your Watchlist"><WatchlistPage /></RequireAuth>} />
         <Route path="/auth" element={<AuthPage />} />
         <Route path="/admin" element={<RequireAuth section="Admin"><AdminPage /></RequireAuth>} />

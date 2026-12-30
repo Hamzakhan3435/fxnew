@@ -53,6 +53,8 @@ describe("traffic autopilot endpoints", () => {
     const res = await app.inject({ method: "GET", url: "/sitemap.xml" });
     expect(res.statusCode).toBe(200);
     expect(res.body).toContain("/signals</loc><lastmod>");
+    expect(res.body).toContain("/news</loc><lastmod>");
+    expect(res.body).toContain("/learn</loc>");
     expect(res.body).toContain("<changefreq>daily</changefreq>");
     await app.close();
   });

@@ -331,12 +331,13 @@ export function calendarEmptyFallback(input: CalendarEmptyInput): CalendarEmptyF
 // ------------------------------------------------------------ auth gating
 /**
  * Demo-first access model (owner request 2026-12-30): the homepage calendar
- * is a public live demo with real official data; full sections ask the
- * visitor to sign in / create a free account first. Legal/static pages and
- * the auth page itself always stay public.
+ * is a public live demo with real official data, and News and Learn guides
+ * are public for indexing and ad impressions. Signals, Markets, Watchlist,
+ * Indicators, event pages and Admin ask the visitor to sign in / create a
+ * free account first. Legal/static pages and the auth page itself stay public.
  */
 export const GATED_PATH_PREFIXES = [
-  "/news", "/signals", "/markets", "/learn", "/watchlist", "/indicators", "/events", "/admin"
+  "/signals", "/markets", "/watchlist", "/indicators", "/events", "/admin"
 ] as const;
 
 export function isGatedPath(pathname: string): boolean {

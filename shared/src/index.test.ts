@@ -107,12 +107,12 @@ describe("calendar empty fallback", () => {
 import { isGatedPath, passwordStrength, safeNextPath } from "./index.js";
 
 describe("auth gating (demo-first)", () => {
-  it("gates full sections but keeps demo and legal pages public", () => {
-    for (const path of ["/news", "/signals", "/markets", "/learn", "/watchlist",
+  it("keeps News and Learn public while gating member sections", () => {
+    for (const path of ["/signals", "/markets", "/watchlist",
       "/indicators", "/indicators/us-cpi-mm", "/events/abc", "/admin"]) {
       expect(isGatedPath(path)).toBe(true);
     }
-    for (const path of ["/", "/auth", "/about", "/privacy", "/terms", "/contact", "/disclaimer"]) {
+    for (const path of ["/", "/news", "/learn", "/auth", "/about", "/privacy", "/terms", "/contact", "/disclaimer"]) {
       expect(isGatedPath(path)).toBe(false);
     }
     expect(isGatedPath("/newsroom")).toBe(false);

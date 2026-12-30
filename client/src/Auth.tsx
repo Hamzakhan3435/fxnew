@@ -10,10 +10,11 @@ import { usePageTitle } from "./utils";
 
 /**
  * Demo-first auth (owner request 2026-12-30): visitors see the homepage
- * calendar demo with real official data; opening a full section (News,
- * Signals, Markets, Learn, Indicators, Watchlist, event pages, Admin)
- * first shows this sign-in / create-account experience, and after login
- * the page they asked for opens. Legal/static pages stay public.
+ * calendar demo with real official data, and News and Learn guides are
+ * public. Opening a member section (Signals, Markets, Indicators,
+ * Watchlist, event pages or Admin) first shows this sign-in /
+ * create-account experience, and after login the requested page opens.
+ * Legal/static pages stay public.
  */
 
 interface AuthState {
@@ -67,7 +68,7 @@ export function RequireAuth({ children, section }: { children: ReactNode; sectio
     <AuthExperience
       next={`${location.pathname}${location.search}`}
       heading={`Sign in to open ${section}`}
-      subheading="The homepage calendar demo is free to explore. Create a free account to unlock the full site — news, signals, markets, guides, indicators and your watchlist."
+      subheading="The homepage calendar demo, News and Learn guides are free to explore. Create a free account to unlock signals, markets, indicators, event pages and your watchlist."
     />
   );
 }
@@ -279,13 +280,13 @@ export function AuthExperience({ next, heading, subheading }: {
             {heading ?? "Your forex calendar, unlocked"}
           </h1>
           <p className="mt-3 max-w-md text-sm leading-6 text-teal-50">
-            {subheading ?? "Explore the live calendar demo free, then create a free account for the full site."}
+            {subheading ?? "Explore the live calendar demo, News and Learn guides free, then create a free account for the member sections."}
           </p>
           <ul className="mt-6 space-y-3 text-sm">
             {[
               "Full economic calendar for 9 currencies with official sources",
               "Daily rule-based signals with the exact rule published",
-              "Market news, central-bank rates and ICT/SMC learning guides",
+              "Market overview, central-bank rates and indicator explanations",
               "Personal watchlist and release alerts"
             ].map((item) => (
               <li key={item} className="flex gap-2">
@@ -308,7 +309,7 @@ export function AuthExperience({ next, heading, subheading }: {
             <h2 className="text-2xl font-bold">You are signed in</h2>
             <p className="text-sm text-slate-600 dark:text-slate-400">
               Signed in as <strong className="text-slate-900 dark:text-slate-100">{session.user.email}</strong>.
-              The full site is unlocked.
+              The member sections are unlocked.
             </p>
             <div className="flex flex-wrap gap-2">
               <button type="button" onClick={() => navigate(destination)}
@@ -341,7 +342,7 @@ export function AuthExperience({ next, heading, subheading }: {
             <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
               {mode === "signin"
                 ? "Sign in to continue to the page you opened."
-                : "Free forever. Confirm your email, then the full site opens."}
+                : "Free forever. Confirm your email, then the member sections open."}
             </p>
 
             {notice && (
@@ -422,7 +423,7 @@ export function AuthExperience({ next, heading, subheading }: {
 }
 
 export function AuthPage() {
-  usePageTitle("Sign in", "Sign in to Meridian FX to open news, signals, markets, guides and your watchlist.");
+  usePageTitle("Sign in", "Sign in to Meridian FX to open signals, markets, indicators and your watchlist. News and Learn guides are public.");
   const location = useLocation();
   const params = new URLSearchParams(location.search);
   const next = params.get("next") ?? undefined;
@@ -444,12 +445,12 @@ export function DemoBanner() {
           Explore the real economic calendar — no account needed
         </h2>
         <p className="mt-1 text-sm leading-6 text-slate-600 dark:text-slate-400">
-          This demo uses real official data. Create a free account to unlock News, Signals,
-          Markets, Learn guides, Indicators and your personal Watchlist.
+          This demo uses real official data, and News and Learn guides are public too.
+          Create a free account to unlock Signals, Markets, Indicators and your personal Watchlist.
         </p>
       </div>
       <div className="flex shrink-0 flex-col gap-2 sm:w-52">
-        <Link to="/auth?next=/news"
+        <Link to="/auth?next=/signals"
           className="flex min-h-12 items-center justify-center rounded-xl bg-teal-700 px-4 py-3 text-center font-semibold text-white shadow-sm transition hover:bg-teal-800">
           Create free account
         </Link>

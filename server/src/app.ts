@@ -898,8 +898,8 @@ export async function buildApp() {
       },
       "/news": {
         title: "Market News — Meridian FX",
-        description: "Official central-bank headlines (Federal Reserve, ECB) and original Meridian FX articles, always with source and link.",
-        body: "<h1>Market News</h1><p>Official central-bank releases and original articles with source attribution. Subscribe via the RSS feed at /feed.xml.</p>"
+        description: "Public forex market news from official central-bank and statistical releases, plus original Meridian FX articles, always with source and link.",
+        body: "<h1>Market News</h1><p>Public forex market news from official central-bank and statistical releases, plus original Meridian FX articles, always with source attribution and a link to the original release. Subscribe via the RSS feed at /feed.xml.</p>"
       },
       "/indicators": {
         title: "Economic Indicators — Meridian FX",
@@ -918,8 +918,8 @@ export async function buildApp() {
       },
       "/learn": {
         title: "Learn — Forex Guides & FAQ — Meridian FX",
-        description: "Original guides: reading the economic calendar, moving averages, RSI, central bank rates, order flow, ICT/SMC market structure (BOS, CHoCH, fake breaks) and risk basics.",
-        body: "<h1>Learn</h1><p>Original plain-English forex guides and FAQ by Meridian FX. Educational only.</p>"
+        description: "Original public guides: reading the economic calendar, moving averages, RSI, central bank rates, order flow, ICT/SMC market structure (BOS, CHoCH, fake breaks) and risk basics.",
+        body: "<h1>Learn</h1><p>Original plain-English public forex guides and FAQ by Meridian FX, covering the economic calendar, moving averages, RSI and momentum, central-bank rates, order flow, ICT/SMC market structure (BOS, CHoCH and fake breaks), and risk basics. Educational only — not financial advice.</p>"
       }
     };
     for (const [path, page] of Object.entries(sectionPages)) {

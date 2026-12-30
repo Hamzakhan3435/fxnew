@@ -192,11 +192,12 @@ tier to start, domain ~US$10–15/yr, AdSense free to apply. BLS/BEA keys are fr
    The app also passes `emailRedirectTo` on sign-up/resend and shows hash-link
    errors on `/auth` with a resend option.
    Access model (owner request 2026-12-30): the homepage calendar is a free
-   live demo with real official data; News, Signals, Markets, Learn,
-   Indicators, event pages, Watchlist and Admin first show sign-in /
-   create-account, then open the requested page after login. Legal/static
-   pages stay public. Sign-up confirms by email link; the auth screen also
-   accepts the 6-digit email code (`verifyOtp` type `signup`) when the
+   live demo with real official data, and News and Learn guides are public
+   for indexing and ad impressions. Signals, Markets, Indicators, event
+   pages, Watchlist and Admin first show sign-in / create-account, then open
+   the requested page after login. Legal/static pages stay public.
+   Sign-up confirms by email link; the auth screen also accepts the 6-digit
+   email code (`verifyOtp` type `signup`) when the
    Supabase "Confirm signup" email template includes `{{ .Token }}`
    (Authentication -> Email Templates -> Confirm signup; add a line such as
    "Your confirmation code is {{ .Token }}"). Without that template line the
