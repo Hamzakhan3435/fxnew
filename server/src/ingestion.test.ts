@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { ProviderEvent, ProviderNews, ProviderObservation } from "@meridian/shared";
-import { runAllIngestion, runIngestion, type IngestionRepository } from "./ingestion.js";
+import {
+  runAllIngestion, runIngestion, shouldRunBootIngestion, type IngestionRepository
+} from "./ingestion.js";
 
 class MemoryRepository implements IngestionRepository {
   events = new Map<string, ProviderEvent>();
@@ -106,7 +108,7 @@ describe("parallel ingestion", () => {
     };
     // News must complete even though the first provider never returns;
     // runAllIngestion itself would wait for the 120s timeout, so race it.
-    const all = runAllIngestion([hanging, news], repository);
+    const all = runAllIngestion([hanging, news], repository, undefined, { allowUnguarded: true });
     const winner = await Promise.race([
       all.then(() => "all"),
       (async () => {
@@ -118,5 +120,14 @@ describe("parallel ingestion", () => {
     ]);
     expect(winner).toBe("news-stored");
     expect(repository.news.size).toBe(1);
+  });
+});
+
+describe("boot ingestion guard", () => {
+  it("skips boot ingestion when data is fresh or the database is busy", () => {
+    expect(shouldRunBootIngestion(null)).toBe(false);
+    expect(shouldRunBootIngestion([{ stale: false }, { stale: false }])).toBe(false);
+    expect(shouldRunBootIngestion([{ stale: false }, { stale: true }])).toBe(true);
+    expect(shouldRunBootIngestion([])).toBe(true);
   });
 });

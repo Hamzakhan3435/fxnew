@@ -271,7 +271,8 @@ async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): P
 export async function runAllIngestion(
   providers: EconomicDataProvider[],
   repository: IngestionRepository,
-  cache?: TtlCache
+  cache?: TtlCache,
+  options: { allowUnguarded?: boolean } = {}
 ): Promise<IngestionResult[]> {
   // Providers run in parallel: a slow or hanging source must not starve the
   // others (news previously never loaded because it was last in a
@@ -316,7 +317,18 @@ export async function runAllIngestion(
     }
   } catch {
     lockClient?.release();
-    lockClient = null; // lock unavailable (e.g. tests): proceed unguarded
+    lockClient = null;
+    if (!options.allowUnguarded) {
+      // The lock connection itself failed — almost always pooler
+      // saturation. Proceeding unguarded here made every instance ingest
+      // at once and deepened the saturation (live 2026-12-30: health 503
+      // for minutes after a deploy). Skip this round instead; stored
+      // official data keeps serving and cron/scheduler/admin will retry.
+      return providers.map((provider) => ({
+        provider: provider.name, status: "SKIPPED" as const, recordsProcessed: 0,
+        message: "Ingestion lock unavailable (database busy); skipped this round"
+      }));
+    }
   }
   try {
   const queue = [...providers];
@@ -352,6 +364,20 @@ export async function runAllIngestion(
       lockClient.release();
     }
   }
+}
+
+/**
+ * Boot ingestion only when stored data is actually stale. Every deploy
+ * spawns fresh container instances; unconditional boot ingestion made them
+ * all compete for the small session pooler at once. When the status check
+ * itself fails (database busy), callers should skip boot ingestion too —
+ * the daily cron, hourly scheduler and admin Refresh still cover it.
+ */
+export function shouldRunBootIngestion(
+  status: Array<{ stale: boolean }> | null
+): boolean {
+  if (status === null) return false;
+  return status.length === 0 || status.some((s) => s.stale);
 }
 
 export async function ingestionStatus(knownProviders: string[] = []): Promise<Array<{
