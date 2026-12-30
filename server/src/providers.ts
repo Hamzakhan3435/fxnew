@@ -15,10 +15,6 @@ import { config } from "./config.js";
  */
 export interface EconomicDataProvider {
   readonly name: string;
-  /** Lightweight idempotent providers may run even when another instance
-   * holds the ingestion lock (a frozen container can hold it for a long
-   * time, which previously starved the schedule provider entirely). */
-  readonly runWithoutLock?: boolean;
   /** Return null when the provider is not configured (logged as SKIPPED). */
   fetchPayload(): Promise<ProviderPayload | null>;
 }
@@ -927,7 +923,6 @@ export function meetingScheduleEvents(schedules = MEETING_SCHEDULES_2027): Provi
 
 export class OfficialSchedulesProvider implements EconomicDataProvider {
   readonly name = "official-schedules";
-  readonly runWithoutLock = true;
   async fetchPayload(): Promise<ProviderPayload> {
     const payload = empty();
     payload.events = meetingScheduleEvents();
@@ -942,13 +937,11 @@ export class OfficialSchedulesProvider implements EconomicDataProvider {
 
 /**
  * Lightweight BLS upcoming-release schedule (official published schedule
- * pages only, no observations). Runs even when another instance holds the
- * ingestion lock, so January releases cannot stay missing behind a frozen
- * container or a failing heavy BLS run.
+ * pages only, no observations), so January releases are present even if
+ * the heavy BLS observations run fails.
  */
 export class BlsScheduleProvider implements EconomicDataProvider {
   readonly name = "bls-schedule";
-  readonly runWithoutLock = true;
   async fetchPayload(): Promise<ProviderPayload> {
     const payload = empty();
     const now = new Date();

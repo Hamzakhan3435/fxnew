@@ -151,8 +151,9 @@ export async function buildApp() {
   // holding pooler connections (advisory lock + provider writes for up to
   // the provider timeout), exhausting the Supabase session pooler
   // (EMAXCONNSESSION pool_size 15) and erroring visitor pages. Ingestion
-  // runs via Vercel Cron (/api/v1/cron/ingest, daily), the container
-  // scheduler, and admin Refresh.
+  // runs only via Vercel Cron (/api/v1/cron/ingest, daily) and admin
+  // Refresh — no boot ingestion, no in-container scheduler (every
+  // instance running one was itself a saturation source).
 
   app.setErrorHandler((error, _request, reply) => {
     const maybeZod = error as { name?: string; issues?: unknown };
@@ -192,22 +193,26 @@ export async function buildApp() {
   };
 
   // Let the CDN absorb repeat public reads: homepage fires ~12 API
-  // requests, and each origin hit is a serverless instance competing for
-  // the 15-client session pooler. 30s shared cache + stale-while-
-  // revalidate keeps data effectively current for daily official data.
+  // requests, and each origin hit is a container instance competing for
+  // the 15-client session pooler. Official data changes at most daily,
+  // so a 60s shared cache with long stale-while-revalidate /
+  // stale-if-error windows keeps the last real payload serving through
+  // pooler saturation instead of erroring visitor pages.
   app.addHook("onSend", async (request, reply) => {
     if (request.method !== "GET" || reply.statusCode !== 200) return;
     if (/^\/api\/v1\/(events|news|indicators|central-bank-rates)(\/|\?|$)/.test(request.url)) {
-      reply.header("cache-control", "public, s-maxage=30, stale-while-revalidate=300");
+      reply.header("cache-control",
+        "public, s-maxage=60, stale-while-revalidate=3600, stale-if-error=86400");
     }
   });
 
   app.get("/api/v1/health", async (_request, reply) => {
     try {
-      // Via query() so a transient pooler failure is retried before health
-      // reports the database unavailable.
-      await query("select 1");
-      const status = await ingestionStatus(providers.map((p) => p.name)).catch(() => []);
+      // The ingestion-status query itself is the database probe — a
+      // separate "select 1" plus two more queries made every health
+      // check (Docker healthcheck, monitors, manual checks) hold a
+      // scarce pooler slot three times over.
+      const status = await ingestionStatus(providers.map((p) => p.name));
       const upcoming = await upcomingEventsSummary(30).catch(() => null);
       return {
         status: "ok", database: "ok", timestamp: new Date().toISOString(),
@@ -271,9 +276,10 @@ export async function buildApp() {
   app.get("/api/v1/events", async (request) => {
     const queryParams = eventsQuerySchema.parse(request.query);
     const cacheKey = `events:${JSON.stringify(queryParams)}`;
-    const cached = cache.get<object>(cacheKey);
-    if (cached) return cached;
-    try {
+    // cachedPublic single-flights parallel identical requests: the
+    // homepage fires several events variants at once, and without
+    // single-flight each one queued its own database query.
+    return cachedPublic(cacheKey, async () => {
     const conditions: string[] = ["e.status <> 'cancelled'"];
     const params: unknown[] = [];
     const add = (condition: string, value: unknown) => {
@@ -307,13 +313,8 @@ export async function buildApp() {
       ingestion,
       stale: ingestion.some((s) => s.stale)
     };
-    cache.set(cacheKey, result);
     return result;
-    } catch (error) {
-      const stale = cache.getStale<object>(cacheKey);
-      if (stale) return stale;
-      throw error;
-    }
+    });
   });
 
   app.get("/api/v1/events/:id", async (request, reply) => {
@@ -463,7 +464,8 @@ export async function buildApp() {
   });
 
   // Central-bank policy-rate board from stored official observations.
-  app.get("/api/v1/central-bank-rates", async () => {
+  app.get("/api/v1/central-bank-rates", async () =>
+    cachedPublic("central-bank-rates", async () => {
     const slugs = ["us-federal-funds-rate", "eu-deposit-facility-rate", "gb-bank-rate",
       "jp-policy-rate", "au-cash-rate", "nz-ocr", "ca-policy-rate", "ch-policy-rate"];
     const rows = await query<{
@@ -483,7 +485,7 @@ export async function buildApp() {
          where indicator_id = i.id order by period_start desc offset 1 limit 1
        ) prev on true
        where i.slug = any($1)`, [slugs]
-    ).catch(() => []);
+    );
     const bySlug = new Map(rows.map((r) => [r.slug, r]));
     return {
       data: slugs.map((slug) => {
@@ -499,7 +501,7 @@ export async function buildApp() {
         };
       })
     };
-  });
+    }));
 
   // ---------------------------------------------------------- Authenticated
   app.get("/api/v1/me", async (request, reply) => {
@@ -788,7 +790,8 @@ export async function buildApp() {
       + `  <language>en</language>\n`
       + (items ? `${items}\n` : "")
       + `</channel></rss>\n`;
-    return reply.header("cache-control", "public, max-age=900")
+    return reply.header("cache-control",
+      "public, max-age=900, s-maxage=900, stale-while-revalidate=3600, stale-if-error=86400")
       .type("application/rss+xml").send(xml);
   });
 
@@ -817,7 +820,9 @@ export async function buildApp() {
         + (u.changefreq ? `<changefreq>${u.changefreq}</changefreq>` : "")
         + `</url>`).join("\n")
       + "\n</urlset>\n";
-    return reply.type("application/xml").send(xml);
+    return reply.header("cache-control",
+      "public, s-maxage=3600, stale-while-revalidate=86400, stale-if-error=86400")
+      .type("application/xml").send(xml);
   });
 
   if (existsSync(clientDist)) {
@@ -937,33 +942,4 @@ export async function buildApp() {
   }
 
   return app;
-}
-
-let ingestionInFlight = false;
-let lastIngestionTrigger = 0;
-/**
- * Start ingestion if not already running and not triggered recently.
- * Container instances can freeze between requests, so timers/background
- * boot work alone may never progress; real traffic keeps the instance
- * awake while ingestion runs. Throttled + in-flight guarded.
- */
-export function maybeTriggerIngestion(log: (message: string) => void, force = false): void {
-  const throttleMs = Math.max(5, config.INGESTION_INTERVAL_MINUTES) * 60 * 1000;
-  if (ingestionInFlight) return;
-  if (!force && Date.now() - lastIngestionTrigger < throttleMs) return;
-  ingestionInFlight = true;
-  lastIngestionTrigger = Date.now();
-  void runAllIngestion(providers, repository, cache)
-    .then((results) => {
-      for (const result of results) log(`Ingestion ${result.provider}: ${result.status} (${result.recordsProcessed})`);
-    })
-    .catch((error: unknown) => log(`Ingestion run failed: ${error instanceof Error ? error.message : "unknown"}`))
-    .finally(() => { ingestionInFlight = false; });
-}
-
-export function startScheduler(log: (message: string) => void): NodeJS.Timeout {
-  const run = () => maybeTriggerIngestion(log, true);
-  const timer = setInterval(run, config.INGESTION_INTERVAL_MINUTES * 60 * 1000);
-  timer.unref();
-  return timer;
 }

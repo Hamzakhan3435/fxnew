@@ -8,9 +8,10 @@ overnight results.
 
 ## What already runs automatically ("autopilot")
 
-- **Data freshness:** ingestion runs on boot, on an interval, on traffic
-  (throttled, cross-instance locked) and via the daily Vercel Cron endpoint;
-  the admin "Refresh official data now" button works anytime. Daily Signals
+- **Data freshness:** ingestion runs via the daily Vercel Cron endpoint
+  (cross-instance locked) only — no boot, interval or traffic-triggered
+  ingestion, which saturated the Supabase pooler; the admin "Refresh
+  official data now" button works anytime. Daily Signals
   recompute from ECB/Fed fixings on every request (cached), so the page is
   fresh every business day without manual work.
 - **SEO shells:** home, news, indicators, signals, markets, learn, event and

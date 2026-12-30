@@ -37,8 +37,10 @@ values show "—", empty calendars show an empty state, and test fixtures live i
 | BTC / order-book / order-flow | — | Hidden | Researched 2026-12-26: Kraken, Binance, CoinGecko free, Coinbase and Bitstamp free terms do NOT allow commercial public display without written permission or a paid licence. The section stays hidden until a licensed feed exists (same rule as price-reaction pips). |
 | CNY (+ JPY/AUD/NZD/CHF/GBP/CAD beyond policy rates) | — | Indicator catalog + admin-entered events/forecasts/news | No verified free official calendar API is wired for these yet; the adapter interface (`EconomicDataProvider`) is ready and the admin panel covers launch. Values are never invented. The BIS China series is the 1-year Loan Prime Rate, not a PBoC policy-rate indicator in the catalog, so it is not wired or relabeled as one; CNY PMI/CPI/GDP stay admin-entered. |
 
-Ingestion: scheduled (`INGESTION_INTERVAL_MINUTES`) + manual admin refresh, retries
-with backoff, Zod validation, UTC storage, deduplicated upsert by external UID /
+Ingestion: daily Vercel Cron (`/api/v1/cron/ingest`) + manual admin refresh
+only — no boot ingestion and no in-container scheduler, because every
+container instance running one saturated Supabase's session pooler.
+Retries with backoff, Zod validation, UTC storage, deduplicated upsert by external UID /
 (indicator, period), TTL cache with invalidation, per-provider logs, stale-data
 warning in API (`stale`, `ingestion[]`) and UI when a source fails or ages out
 (`STALE_AFTER_HOURS`). On provider failure the last stored official data keeps serving.
@@ -211,10 +213,12 @@ tier to start, domain ~US$10–15/yr, AdSense free to apply. BLS/BEA keys are fr
    `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `CLOUDINARY_*`,
    `BLS_API_KEY`, `BEA_API_KEY`, `CORS_ORIGIN`, `SITE_URL`, `INGESTION_USER_AGENT`
    with a real contact address. Health check path: `/api/v1/health`.
-6. Scheduled jobs: ingestion runs inside the service on an interval; for a
-   sleeping/free instance add an external cron pinging `/api/v1/health` or use a
-   paid always-on instance. Backups: enable Supabase PITR/backups on Pro, or
-   schedule `supabase db dump` exports.
+6. Scheduled jobs: ingestion does not run inside the service (boot/scheduler
+   ingestion saturated the Supabase pooler when many instances spawned).
+   Use the daily Vercel Cron, or an external scheduler calling
+   `/api/v1/cron/ingest` with the `CRON_SECRET` Bearer token; the admin
+   Refresh button works anytime. Backups: enable Supabase PITR/backups on
+   Pro, or schedule `supabase db dump` exports.
 7. Add your custom domain in Render, create the DNS records shown, wait for
    automatic HTTPS. Replace `ads.txt` publisher ID, enable AdSense env vars,
    redeploy, then apply in AdSense and submit `/sitemap.xml` in Search Console.

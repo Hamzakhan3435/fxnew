@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { ProviderEvent, ProviderNews, ProviderObservation } from "@meridian/shared";
 import {
-  runAllIngestion, runIngestion, shouldRunBootIngestion, type IngestionRepository
+  acquireIngestionLock, runAllIngestion, runIngestion,
+  type IngestionLockClient, type IngestionRepository
 } from "./ingestion.js";
 
 class MemoryRepository implements IngestionRepository {
@@ -123,11 +124,59 @@ describe("parallel ingestion", () => {
   });
 });
 
-describe("boot ingestion guard", () => {
-  it("skips boot ingestion when data is fresh or the database is busy", () => {
-    expect(shouldRunBootIngestion(null)).toBe(false);
-    expect(shouldRunBootIngestion([{ stale: false }, { stale: false }])).toBe(false);
-    expect(shouldRunBootIngestion([{ stale: false }, { stale: true }])).toBe(true);
-    expect(shouldRunBootIngestion([])).toBe(true);
+describe("ingestion lock", () => {
+  const fakeClient = (locked: boolean) => {
+    const queries: string[] = [];
+    const releases: Array<boolean | undefined> = [];
+    const client: IngestionLockClient = {
+      query: async <T extends Record<string, unknown>>(text: string) => {
+        queries.push(text);
+        return { rows: [{ locked }] as unknown as T[] };
+      },
+      release: (destroy?: boolean) => { releases.push(destroy); }
+    };
+    return { client, queries, releases };
+  };
+
+  it("uses a transaction-scoped lock (safe in transaction pooler mode)", async () => {
+    const { client, queries, releases } = fakeClient(true);
+    const lock = await acquireIngestionLock(async () => client);
+    expect(lock.locked).toBe(true);
+    expect(queries[0]).toBe("begin");
+    expect(queries[1]).toContain("pg_try_advisory_xact_lock");
+    expect(queries.join(" ")).not.toContain("pg_try_advisory_lock(");
+    await lock.release();
+    expect(queries[queries.length - 1]).toBe("rollback");
+    // Client destroyed so its pooler slot frees immediately.
+    expect(releases).toEqual([true]);
+  });
+
+  it("rolls back and destroys the client when another instance holds the lock", async () => {
+    const { client, queries, releases } = fakeClient(false);
+    const lock = await acquireIngestionLock(async () => client);
+    expect(lock.locked).toBe(false);
+    expect(queries).toEqual([
+      "begin",
+      "select pg_try_advisory_xact_lock(727272) as locked",
+      "rollback"
+    ]);
+    expect(releases).toEqual([true]);
+  });
+
+  it("skips every provider without fetching when the lock is held elsewhere", async () => {
+    const repository = new MemoryRepository();
+    let fetched = false;
+    const provider = {
+      name: "official-schedules",
+      fetchPayload: async () => { fetched = true; return payload; }
+    };
+    const results = await runAllIngestion([provider], repository, undefined, {
+      acquireLock: async () => ({ locked: false, release: async () => undefined })
+    });
+    expect(fetched).toBe(false);
+    expect(results).toEqual([{
+      provider: "official-schedules", status: "SKIPPED", recordsProcessed: 0,
+      message: "Another instance is already ingesting"
+    }]);
   });
 });

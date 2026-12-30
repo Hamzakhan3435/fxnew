@@ -5,8 +5,9 @@ local dev, and Vercel. On Vercel it works both as static React + Fastify
 serverless function (`api/index.js`, framework preset **Other**) and as a
 **Container** deployment from the root `Dockerfile` (framework preset
 Container — this is what the live fxnewsignal project uses). In container
-mode the server listens on `$PORT`, runs ingestion on boot + on a schedule,
-and serves `/config.js` with the public Supabase URL + publishable key from
+mode the server listens on `$PORT`, does NOT ingest on boot or on an
+in-container schedule (every instance doing so saturated Supabase's
+session pooler), and serves `/config.js` with the public Supabase URL + publishable key from
 runtime env so login works without VITE_* build args. Server secrets are
 never exposed there. On Vercel the free Hobby plan gives a free
 `<project>.vercel.app` domain; a custom domain can be attached later.
@@ -32,10 +33,16 @@ never exposed there. On Vercel the free Hobby plan gives a free
    values from Supabase/Cloudinary dashboards; never commit them.
 
    Server (secret where marked):
-   - `DATABASE_URL` (secret) — Supabase -> Connect -> **Session pooler**
-     connection string (port 5432, `aws-0-<region>.pooler.supabase.com`),
-     with your database password filled in. Use the pooler, not the
-     direct `db.<ref>.supabase.co` host (IPv6-only on free tier).
+   - `DATABASE_URL` (secret) — Supabase -> Connect -> **Transaction pooler**
+     connection string (port **6543**, `aws-<index>-<region>.pooler.supabase.com`),
+     with your database password filled in. Transaction mode is what
+     Supabase recommends for many short-lived serverless/container
+     clients; the app is compatible (one connection per instance, no
+     prepared statements, transaction-scoped ingestion lock). The
+     Session pooler (port 5432) also works but saturates at ~15 clients
+     when many instances spawn (observed live as XX000 /
+     DATABASE_UNAVAILABLE). Never use the direct `db.<ref>.supabase.co`
+     host (IPv6-only on free tier).
    - `SUPABASE_URL` — `https://<project-ref>.supabase.co`
    - `SUPABASE_ANON_KEY` — Supabase -> Settings -> API Keys -> anon public
    - `SUPABASE_SERVICE_ROLE_KEY` (secret) — service_role key, server only
@@ -66,8 +73,6 @@ never exposed there. On Vercel the free Hobby plan gives a free
    domain (bought from Vercel or elsewhere), then update `SITE_URL`,
    `CORS_ORIGIN` and Supabase Auth URLs, and redeploy.
 
-Note: the Docker image definition lives in `deploy/Dockerfile`, not the
-repository root. A root `Dockerfile` makes Vercel deploy the app as a
-container and ignore `vercel.json` (the client build then misses the
-`VITE_*` variables, breaking sign-in). For Render/Docker, point the
-service at `deploy/Dockerfile` with the repository root as build context.
+Note: the live fxnewsignal project deploys as a Container from the root
+`Dockerfile` — do not delete it. Login config is served at runtime via
+`/config.js`, so the container does not depend on `VITE_*` build args.

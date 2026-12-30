@@ -963,8 +963,8 @@ function SystemTab() {
           <div className="flex justify-between gap-3"><dt>Ad zones set</dt>
             <dd className="font-medium">{Object.entries(d.ads.zonesConfigured)
               .map(([zone, on]) => `${zone}: ${on ? "set" : "—"}`).join(" · ")}</dd></div>
-          <div className="flex justify-between gap-3"><dt>Ingestion interval</dt>
-            <dd className="font-medium">{d.ingestion.intervalMinutes} min · stale after {d.ingestion.staleAfterHours}h</dd></div>
+          <div className="flex justify-between gap-3"><dt>Ingestion</dt>
+            <dd className="font-medium">Daily Cron + admin Refresh · stale after {d.ingestion.staleAfterHours}h</dd></div>
           <div><dt>Providers</dt>
             <dd className="mt-1 font-medium">{d.ingestion.providers.join(", ")}</dd></div>
         </dl>

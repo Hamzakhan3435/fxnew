@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { isReadQuery, isTransientDbError, retryTransient } from "./db.js";
+import {
+  isReadQuery, isRetryableDbError, isTransientDbError, lockPool, pool, retryTransient
+} from "./db.js";
 
 const pgError = (code: string) => Object.assign(new Error(`pg ${code}`), { code });
 
@@ -10,6 +12,13 @@ describe("transient database error detection", () => {
     expect(isTransientDbError(pgError("57P03"))).toBe(true);
     expect(isTransientDbError(pgError("ECONNRESET"))).toBe(true);
     expect(isTransientDbError(new Error("Connection terminated unexpectedly"))).toBe(true);
+  });
+
+  it("does not retry pooler saturation (retrying deepens congestion)", () => {
+    expect(isTransientDbError(pgError("XX000"))).toBe(true);
+    expect(isRetryableDbError(pgError("XX000"))).toBe(false);
+    expect(isRetryableDbError(pgError("53300"))).toBe(false);
+    expect(isRetryableDbError(pgError("ECONNRESET"))).toBe(true);
   });
 
   it("never retries permanent errors", () => {
@@ -36,7 +45,7 @@ describe("retryTransient", () => {
     let calls = 0;
     const result = await retryTransient(async () => {
       calls++;
-      if (calls < 3) throw pgError("XX000");
+      if (calls < 3) throw pgError("ECONNRESET");
       return "rows";
     }, 3, [1, 1]);
     expect(result).toBe("rows");
@@ -54,8 +63,26 @@ describe("retryTransient", () => {
     let transientCalls = 0;
     await expect(retryTransient(async () => {
       transientCalls++;
+      throw pgError("ECONNRESET");
+    }, 3, [1, 1])).rejects.toThrow("pg ECONNRESET");
+    expect(transientCalls).toBe(3);
+
+    // Saturation fails fast: one attempt, no extra pooler clients.
+    let saturationCalls = 0;
+    await expect(retryTransient(async () => {
+      saturationCalls++;
       throw pgError("XX000");
     }, 3, [1, 1])).rejects.toThrow("pg XX000");
-    expect(transientCalls).toBe(3);
+    expect(saturationCalls).toBe(1);
+  });
+});
+
+describe("pool limits", () => {
+  it("keeps one short-idle connection per pool per instance", () => {
+    expect(pool.options.max).toBe(1);
+    expect(lockPool.options.max).toBe(1);
+    expect(pool.options.idleTimeoutMillis).toBeLessThanOrEqual(2_000);
+    expect(lockPool.options.idleTimeoutMillis).toBeLessThanOrEqual(1_000);
+    expect(pool.options.connectionTimeoutMillis).toBeLessThanOrEqual(5_000);
   });
 });

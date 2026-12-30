@@ -268,11 +268,60 @@ async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): P
   }
 }
 
+export interface IngestionLockClient {
+  query: <T extends Record<string, unknown>>(text: string) => Promise<{ rows: T[] }>;
+  release: (destroy?: boolean) => void;
+}
+
+export interface IngestionLock {
+  locked: boolean;
+  release: () => Promise<void>;
+}
+
+/**
+ * Cross-instance ingestion lock that is safe in BOTH Supabase pooler
+ * modes. The previous session-level pg_try_advisory_lock only works in
+ * session mode (port 5432): in transaction mode (port 6543, the mode
+ * Supabase recommends for many short-lived serverless/container clients)
+ * session state does not survive between transactions, so the lock could
+ * be lost or left held by a pooled backend. A transaction-scoped lock
+ * (pg_try_advisory_xact_lock) held inside one explicit transaction works
+ * in both modes: the pooler pins one backend for the transaction, and
+ * rollback releases the lock. The client is destroyed on release so its
+ * pooler slot frees immediately instead of idling in the local pool.
+ */
+export async function acquireIngestionLock(
+  connect: () => Promise<IngestionLockClient> =
+    () => lockPool.connect() as unknown as Promise<IngestionLockClient>
+): Promise<IngestionLock> {
+  const client = await connect();
+  let released = false;
+  const release = async (): Promise<void> => {
+    if (released) return;
+    released = true;
+    await client.query("rollback").catch(() => undefined);
+    client.release(true);
+  };
+  try {
+    await client.query("begin");
+    const lock = await client.query<{ locked: boolean }>(
+      "select pg_try_advisory_xact_lock(727272) as locked");
+    if (!lock.rows[0]?.locked) {
+      await release();
+      return { locked: false, release: async () => undefined };
+    }
+    return { locked: true, release };
+  } catch (error) {
+    await release();
+    throw error;
+  }
+}
+
 export async function runAllIngestion(
   providers: EconomicDataProvider[],
   repository: IngestionRepository,
   cache?: TtlCache,
-  options: { allowUnguarded?: boolean } = {}
+  options: { allowUnguarded?: boolean; acquireLock?: () => Promise<IngestionLock> } = {}
 ): Promise<IngestionResult[]> {
   // Providers run in parallel: a slow or hanging source must not starve the
   // others (news previously never loaded because it was last in a
@@ -281,49 +330,28 @@ export async function runAllIngestion(
   // traffic at once, and simultaneous ingestion exhausts the Supabase
   // session pooler (EMAXCONNSESSION, pool_size 15). Only the instance that
   // holds the advisory lock ingests; others skip this round.
-  type LockClient = {
-    query: <T extends Record<string, unknown>>(text: string) => Promise<{ rows: T[] }>;
-    release: () => void;
-  };
-  let lockClient: LockClient | null = null;
+  let lock: IngestionLock | null = null;
   try {
-    lockClient = await (lockPool.connect() as unknown as Promise<LockClient>);
-    const lock = await lockClient.query<{ locked: boolean }>(
-      "select pg_try_advisory_lock(727272) as locked");
-    if (!lock.rows[0]?.locked) {
-      lockClient.release();
-      // A frozen container can hold the advisory lock long after its run
-      // stopped progressing. Lightweight idempotent providers (official
-      // meeting schedules: one bulk upsert, no network) still run so the
-      // calendar cannot stay empty behind a stale lock.
-      const results: IngestionResult[] = [];
-      for (const provider of providers) {
-        if (provider.runWithoutLock) {
-          results.push(await withTimeout(
-            runIngestion(provider, repository, cache, true), PROVIDER_TIMEOUT_MS, provider.name)
-            .catch((error: unknown) => ({
-              provider: provider.name, status: "FAILED" as const, recordsProcessed: 0,
-              message: error instanceof Error ? error.message : "Unknown ingestion error"
-            })));
-        } else {
-          results.push({
-            provider: provider.name, status: "SKIPPED" as const, recordsProcessed: 0,
-            message: "Another instance is already ingesting"
-          });
-        }
-      }
-      cache?.expireAll();
-      return results;
+    lock = await (options.acquireLock ?? acquireIngestionLock)();
+    if (!lock.locked) {
+      // Another instance is ingesting. Skip EVERY provider this round —
+      // previously "lightweight" schedule providers still wrote to the
+      // database from every contending instance, multiplying pooler
+      // pressure exactly when the pool was already busy. The lock holder
+      // runs the full provider set, schedules included.
+      return providers.map((provider) => ({
+        provider: provider.name, status: "SKIPPED" as const, recordsProcessed: 0,
+        message: "Another instance is already ingesting"
+      }));
     }
   } catch {
-    lockClient?.release();
-    lockClient = null;
+    lock = null;
     if (!options.allowUnguarded) {
       // The lock connection itself failed — almost always pooler
       // saturation. Proceeding unguarded here made every instance ingest
       // at once and deepened the saturation (live 2026-12-30: health 503
       // for minutes after a deploy). Skip this round instead; stored
-      // official data keeps serving and cron/scheduler/admin will retry.
+      // official data keeps serving and cron/admin will retry.
       return providers.map((provider) => ({
         provider: provider.name, status: "SKIPPED" as const, recordsProcessed: 0,
         message: "Ingestion lock unavailable (database busy); skipped this round"
@@ -359,25 +387,10 @@ export async function runAllIngestion(
   cache?.expireAll();
   return results;
   } finally {
-    if (lockClient) {
-      await lockClient.query("select pg_advisory_unlock(727272)").catch(() => undefined);
-      lockClient.release();
-    }
+    // Rollback releases the transaction-scoped advisory lock and the
+    // client is destroyed, freeing its pooler slot immediately.
+    await lock?.release();
   }
-}
-
-/**
- * Boot ingestion only when stored data is actually stale. Every deploy
- * spawns fresh container instances; unconditional boot ingestion made them
- * all compete for the small session pooler at once. When the status check
- * itself fails (database busy), callers should skip boot ingestion too —
- * the daily cron, hourly scheduler and admin Refresh still cover it.
- */
-export function shouldRunBootIngestion(
-  status: Array<{ stale: boolean }> | null
-): boolean {
-  if (status === null) return false;
-  return status.length === 0 || status.some((s) => s.stale);
 }
 
 export async function ingestionStatus(knownProviders: string[] = []): Promise<Array<{
