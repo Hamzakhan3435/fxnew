@@ -248,8 +248,8 @@ export function TermsPage() {
 export function ContactPage() {
   return (
     <StaticPage title="Contact">
-      <p>Questions, corrections, or data-licensing enquiries are welcome. A public contact email address is being set up and will be published on this page shortly.</p>
-      <p>We aim to respond within two business days once the address is live.</p>
+      <p>Questions, corrections, or data-licensing enquiries are welcome. Email us at <a className="break-all font-medium text-teal-700 underline dark:text-teal-300" href="mailto:jangdara2000@gmail.com">jangdara2000@gmail.com</a>.</p>
+      <p>We aim to respond within two business days.</p>
     </StaticPage>
   );
 }
