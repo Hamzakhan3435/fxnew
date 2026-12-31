@@ -271,6 +271,16 @@ const GUIDES: Array<{ title: string; body: string[] }> = [
     ]
   },
   {
+    title: "Liquidity and order blocks (ICT/SMC basics)",
+    body: [
+      "Liquidity is where orders are likely to be waiting. Obvious swing highs and lows, and especially equal highs or equal lows where price has turned twice at nearly the same level, tend to attract stop-loss orders just beyond them. ICT/SMC traders call those areas liquidity pools: price often moves toward them not by accident, but because that is where resting orders can be matched.",
+      "A liquidity sweep (sometimes called a stop hunt) is a quick push beyond such a level that does not hold: price pokes above equal highs, triggers stops, then closes back below and reverses. Contrast that with a genuine break of structure, where the candle body closes beyond the level and price holds there on a retest. The wick-versus-body close test from our market-structure guide is exactly how you tell the two apart in real time.",
+      "An order block is the last opposite-direction candle (or small cluster) before a strong impulsive move that breaks structure — for example, the final down candle before price rallies hard through a previous swing high. The idea is that large orders were placed there, so if price later returns to that zone, traders watch whether it reacts again. The zone is the whole candle range, not a single price line, and it matters most when the move away from it was fast and decisive (displacement), not a slow drift.",
+      "Not every order block works, and most fail in a strong trend or into scheduled news. Before trusting one, ask: did the move away actually break structure? Is the block aligned with the higher-timeframe direction? And is a high-impact release due on this currency — check the calendar, because news spikes sweep liquidity and slice through order blocks routinely. Decide your invalidation in advance: a body close through the far side of the block means the idea was wrong.",
+      "Common mistakes: marking every candle as an order block (no displacement, no block), trading a block against the prevailing structure, and treating a sweep as a guaranteed reversal instead of one clue among several. Liquidity and order blocks are a way of reading where orders may sit — they are not proof of what price will do next. Educational only, not financial advice, and no method guarantees profit."
+    ]
+  },
+  {
     title: "Risk basics every beginner should know",
     body: [
       "Leverage magnifies losses as well as gains, and most retail forex accounts lose money. Never trade money you cannot afford to lose, and treat any signal — including ours — as one input among many, never as an instruction.",
@@ -281,7 +291,7 @@ const GUIDES: Array<{ title: string; body: string[] }> = [
 
 export function LearnPage() {
   usePageTitle("Learn — Forex Guides & FAQ",
-    "Original Meridian FX guides: reading the economic calendar, moving averages, RSI, central bank rates, order flow, ICT/SMC market structure and risk basics.");
+    "Original Meridian FX guides: reading the economic calendar, moving averages, RSI, central bank rates, order flow, ICT/SMC market structure, liquidity and order blocks, and risk basics.");
   return (
     <section aria-label="Learn" className="space-y-5">
       <div>
