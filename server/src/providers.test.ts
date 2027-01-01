@@ -223,7 +223,7 @@ describe("official source parsers", () => {
 
   it("builds 2027 central-bank decision events with DST-correct UTC times", () => {
     const events = meetingScheduleEvents();
-    expect(events).toHaveLength(31); // Fed 7 + ECB 8 + BoE 8 + BoC 8
+    expect(events).toHaveLength(59); // Fed 7 + ECB/BoE/BoC/BoJ/RBA/RBNZ 8 each + SNB 4
     const byUid = (uid: string) => events.find((e) => e.externalUid === uid);
     // Fed 14:00 EST = 19:00 UTC; July decision 14:00 EDT = 18:00 UTC.
     expect(byUid("official-schedule:us-federal-funds-rate:2027-01-27")?.scheduledAt)
@@ -240,6 +240,29 @@ describe("official source parsers", () => {
       .toBe("2027-06-17T11:00:00.000Z");
     expect(byUid("official-schedule:ca-policy-rate:2027-01-27")?.scheduledAt)
       .toBe("2027-01-27T14:45:00.000Z");
+    // BoJ has no fixed release time: titled Tentative, indicative 12:00 JST = 03:00 UTC.
+    const boj = byUid("official-schedule:jp-policy-rate:2027-01-22");
+    expect(boj?.scheduledAt).toBe("2027-01-22T03:00:00.000Z");
+    expect(boj?.title).toContain("(Tentative)");
+    expect(events.filter((e) => e.currency === "JPY")).toHaveLength(8);
+    // RBA 14:30 AEDT (UTC+11) in Feb = 03:30 UTC; 14:30 AEST (UTC+10) in May = 04:30 UTC.
+    expect(byUid("official-schedule:au-cash-rate:2027-02-09")?.scheduledAt)
+      .toBe("2027-02-09T03:30:00.000Z");
+    expect(byUid("official-schedule:au-cash-rate:2027-05-04")?.scheduledAt)
+      .toBe("2027-05-04T04:30:00.000Z");
+    // RBNZ 14:00 NZDT (UTC+13) in Feb = 01:00 UTC; 14:00 NZST (UTC+12) in May = 02:00 UTC.
+    // 8 OCR decisions in 2027 (up from 7), first on 10 February.
+    expect(byUid("official-schedule:nz-ocr:2027-02-10")?.scheduledAt)
+      .toBe("2027-02-10T01:00:00.000Z");
+    expect(byUid("official-schedule:nz-ocr:2027-05-05")?.scheduledAt)
+      .toBe("2027-05-05T02:00:00.000Z");
+    expect(events.filter((e) => e.currency === "NZD")).toHaveLength(8);
+    // SNB quarterly: 09:30 CET = 08:30 UTC in March; 09:30 CEST = 07:30 UTC in June.
+    expect(byUid("official-schedule:ch-policy-rate:2027-03-18")?.scheduledAt)
+      .toBe("2027-03-18T08:30:00.000Z");
+    expect(byUid("official-schedule:ch-policy-rate:2027-06-24")?.scheduledAt)
+      .toBe("2027-06-24T07:30:00.000Z");
+    expect(events.filter((e) => e.currency === "CHF")).toHaveLength(4);
     expect(events.every((e) => e.actual === null && e.forecast === null)).toBe(true);
   });
 

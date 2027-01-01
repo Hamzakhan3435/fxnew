@@ -864,6 +864,18 @@ export class OfficialNewsProvider implements EconomicDataProvider {
  *    Europe/Berlin.
  *  - Bank of England MPC: announcement 12:00 Europe/London.
  *  - Bank of Canada: announcement 09:45 America/Toronto.
+ *  - Bank of Japan MPM (verified 2027-01-01): two-day meetings, decision
+ *    on the second day. The Bank publishes no fixed release time (the
+ *    statement comes when the meeting ends, usually around midday Tokyo),
+ *    so events are titled "(Tentative)" and placed at 12:00 Asia/Tokyo as
+ *    an indicative time only — never present it as an exact release time.
+ *  - Reserve Bank of Australia Monetary Policy Board (verified 2027-01-01):
+ *    decision statement 14:30 Australia/Sydney on the second day.
+ *  - Reserve Bank of New Zealand (verified 2027-01-01): OCR announcement
+ *    14:00 Pacific/Auckland; 8 decisions/year from 2027 (was 7), February
+ *    2027 moved a week earlier to 10 February.
+ *  - Swiss National Bank (verified 2027-01-01): quarterly monetary policy
+ *    assessment press release 09:30 Europe/Zurich.
  */
 interface MeetingSchedule {
   slug: string; title: string; currency: ProviderEvent["currency"];
@@ -898,6 +910,34 @@ export const MEETING_SCHEDULES_2027: MeetingSchedule[] = [
     sourceUrl: "https://www.bankofcanada.ca/content_type/upcoming-events/page/4/",
     timeZone: "America/Toronto", hour: 9, minute: 45,
     dates: ["2027-01-27", "2027-03-03", "2027-04-28", "2027-06-02", "2027-07-21", "2027-09-08", "2027-10-27", "2027-12-08"]
+  },
+  {
+    slug: "jp-policy-rate", title: "Bank of Japan Policy Rate (Tentative)", currency: "JPY",
+    sourceName: "Bank of Japan",
+    sourceUrl: "https://www.boj.or.jp/en/mopo/mpmsche_minu/m_ref/mref260731a.pdf",
+    timeZone: "Asia/Tokyo", hour: 12, minute: 0,
+    dates: ["2027-01-22", "2027-03-18", "2027-04-28", "2027-06-11", "2027-07-22", "2027-09-22", "2027-10-29", "2027-12-17"]
+  },
+  {
+    slug: "au-cash-rate", title: "RBA Cash Rate", currency: "AUD",
+    sourceName: "Reserve Bank of Australia",
+    sourceUrl: "https://www.rba.gov.au/coming-up/",
+    timeZone: "Australia/Sydney", hour: 14, minute: 30,
+    dates: ["2027-02-09", "2027-03-23", "2027-05-04", "2027-06-22", "2027-08-10", "2027-09-28", "2027-11-02", "2027-12-14"]
+  },
+  {
+    slug: "nz-ocr", title: "Official Cash Rate", currency: "NZD",
+    sourceName: "Reserve Bank of New Zealand",
+    sourceUrl: "https://www.rbnz.govt.nz/news-and-events/how-we-release-information/ocr-decision-dates-and-financial-stability-report-dates-to-feb-2028",
+    timeZone: "Pacific/Auckland", hour: 14, minute: 0,
+    dates: ["2027-02-10", "2027-03-17", "2027-05-05", "2027-06-16", "2027-08-04", "2027-09-15", "2027-10-27", "2027-12-08"]
+  },
+  {
+    slug: "ch-policy-rate", title: "SNB Policy Rate", currency: "CHF",
+    sourceName: "Swiss National Bank",
+    sourceUrl: "https://www.snb.ch/en/services-events/digital-services/event-schedule",
+    timeZone: "Europe/Zurich", hour: 9, minute: 30,
+    dates: ["2027-03-18", "2027-06-24", "2027-09-23", "2027-12-16"]
   }
 ];
 
