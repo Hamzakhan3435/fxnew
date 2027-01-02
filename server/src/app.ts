@@ -923,7 +923,7 @@ export async function buildApp() {
       },
       "/learn": {
         title: "Learn — Forex Guides & FAQ — Meridian FX",
-        description: "Original public guides: reading the economic calendar, moving averages, RSI, central bank rates, order flow, ICT/SMC market structure (BOS, CHoCH, fake breaks), liquidity and order blocks, and risk basics.",
+        description: "Original public guides: reading the economic calendar, moving averages, RSI, central bank rates, order flow, ICT/SMC market structure (BOS, CHoCH, fake breaks), liquidity and order blocks, order flow in plain words (footprint, bid x ask, DOM, volume profile), and risk basics.",
         body: "<h1>Learn</h1><p>Original plain-English public forex guides and FAQ by Meridian FX, covering the economic calendar, moving averages, RSI and momentum, central-bank rates, order flow, ICT/SMC market structure (BOS, CHoCH and fake breaks), liquidity pools, sweeps and order blocks, and risk basics. Educational only — not financial advice.</p>"
       }
     };

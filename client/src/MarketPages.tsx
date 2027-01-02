@@ -281,6 +281,16 @@ const GUIDES: Array<{ title: string; body: string[] }> = [
     ]
   },
   {
+    title: "Order flow in plain words: footprint, bid x ask, DOM and volume profile",
+    body: [
+      "Price action shows you where price went; order flow tries to show you why. Instead of only looking at a candle's open, high, low and close, order-flow tools break the candle down into the actual trades inside it — how much volume traded at each price, and whether buyers or sellers were the aggressive side pushing it. Think of a normal candle as the final score and order flow as watching the match.",
+      "A footprint chart prints that breakdown inside each candle: at every price level you see two numbers, bid x ask. The bid side is volume traded when sellers hit resting buy orders; the ask side is volume traded when buyers lifted resting sell orders. When the ask number is much larger than the bid at a level, aggressive buyers were in control there — and the reverse for sellers. A big imbalance that price then moves away from can mark where one side got trapped, but an imbalance alone is not a trade signal.",
+      "The DOM (depth of market) is the live order book: resting buy orders stacked below price and resting sell orders stacked above it. Large resting size can act like a wall that slows price, but orders can be pulled in a split second, so DOM size is intention, not a promise. Volume profile answers a different question — where did most trading happen? The POC (point of control) is the single price with the most volume, the value area is the range where roughly 70% of volume traded, and its edges are the VAH (value area high) and VAL (value area low). Price accepted inside value tends to rotate; price accepted outside it suggests the market is repricing.",
+      "A simple way to combine them with the calendar: first check structure (our BOS/CHoCH guide) to know the direction, then use the volume profile to see whether price is inside value or stretching away from it, then let footprint imbalances confirm whether aggressive flow agrees with your idea at your level. And always check the economic calendar first — a high-impact release can flip aggressive flow in seconds, so order-flow readings taken into scheduled news are the least reliable of all.",
+      "Common mistakes: treating every imbalance as a guaranteed reversal, reading DOM walls as solid support or resistance, and using order flow without a higher-timeframe level or invalidation. Order flow is a confirmation tool, not a crystal ball. Educational only, not financial advice, and no method guarantees profit."
+    ]
+  },
+  {
     title: "Risk basics every beginner should know",
     body: [
       "Leverage magnifies losses as well as gains, and most retail forex accounts lose money. Never trade money you cannot afford to lose, and treat any signal — including ours — as one input among many, never as an instruction.",
@@ -291,7 +301,7 @@ const GUIDES: Array<{ title: string; body: string[] }> = [
 
 export function LearnPage() {
   usePageTitle("Learn — Forex Guides & FAQ",
-    "Original Meridian FX guides: reading the economic calendar, moving averages, RSI, central bank rates, order flow, ICT/SMC market structure, liquidity and order blocks, and risk basics.");
+    "Original Meridian FX guides: reading the economic calendar, moving averages, RSI, central bank rates, order flow, ICT/SMC market structure, liquidity and order blocks, order flow in plain words (footprint, bid x ask, DOM, volume profile), and risk basics.");
   return (
     <section aria-label="Learn" className="space-y-5">
       <div>
